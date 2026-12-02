@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { block, type State } from '../core/structure.js';
 import { TARGET } from './target.js';
+import { customBlock } from './bedrock-pack.js';
 export type RegistryBlock = Readonly<{
   name: string;
   defaultStates: State['states'];
@@ -101,12 +102,33 @@ for (const b of worldReadbackBlocks) {
 export function registryBlock(name: string): RegistryBlock {
   const key = name.replace(/^minecraft:/, '');
   const b = entries.get(key);
-  if (!b) throw new Error(`Unknown Bedrock ${TARGET.gameVersion} block: ${name}`);
-  return b;
+  if (b) return b;
+  const custom = customBlock(name);
+  if (!custom) throw new Error(`Unknown Bedrock ${TARGET.gameVersion} block: ${name}`);
+  return {
+    name,
+    defaultStates: custom.defaults,
+    variants: [custom.defaults],
+    transparent: true,
+    filterLight: Number(custom.components['minecraft:light_dampening'] ?? 0),
+    emitLight: Number(custom.components['minecraft:light_emission'] ?? 0),
+    boundingBox: 'block',
+    uniformFullCollision: false,
+    cubeLike: false,
+  };
 }
 const checked = new WeakSet<State>();
 /** Exact types, complete key set and combination. Numeric 0 is not a byte boolean. */
 export function validateBlockState(s: State): void {
+  const custom = customBlock(s.name);
+  if (custom) {
+    const fields = Object.entries(s.states);
+    if (fields.length !== Object.keys(custom.domains).length ||
+      fields.some(([key, value]) => !custom.domains[key]?.includes(value))) {
+      throw new Error(`Invalid custom Bedrock state for ${s.name}: ${JSON.stringify(s.states)}`);
+    }
+    return;
+  }
   if (checked.has(s)) return;
   const b = registryBlock(s.name);
   if (!valid.get(b.name)!.has(stateKey(s.states)))
@@ -123,6 +145,12 @@ const blockCache = new Map<string, State>();
  * and every cached hit skips the registry lookup, default expansion and validation.
  */
 export function minecraftBlock(name: string, overrides: State['states'] = {}): State {
+  const custom = customBlock(name);
+  if (custom) {
+    const state = block(name, { ...custom.defaults, ...overrides });
+    validateBlockState(state);
+    return state;
+  }
   const key = Object.keys(overrides).length ? `${name}|${stateKey(overrides)}` : name;
   const cached = blockCache.get(key);
   if (cached) return cached;

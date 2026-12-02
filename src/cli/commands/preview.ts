@@ -39,6 +39,8 @@ the building's output/previews/ directory.
   --slice axis:min:max    keep min <= axis < max
   --view iso|top|front|side   ad-hoc camera when no declared view is used
   --style natural|contrast    preview palette; declared view styles layer on top
+  --vanilla-data DIR         use textures from an installed Bedrock Content/data directory
+  --resource-pack DIR        add a resource pack with terrain textures and block models (repeatable)
   --name <slug>           artifact name (default: preview)
   --param k=v             building parameter override
   --width/--height N      viewport size (default 1280x960)
@@ -92,6 +94,8 @@ export async function previewCommand(argv: string[], capture?: (snapshot: Previe
       list: { type: 'boolean' },
       name: { type: 'string', default: 'preview' },
       style: { type: 'string' },
+      'vanilla-data': { type: 'string' },
+      'resource-pack': { type: 'string', multiple: true },
       width: { type: 'string' },
       height: { type: 'string' },
       background: { type: 'string' },
@@ -154,10 +158,14 @@ export async function previewCommand(argv: string[], capture?: (snapshot: Previe
     curve,
     day,
     findings: [] as readonly Diagnostic[],
+    textures: values['vanilla-data'] || values['resource-pack']?.length
+      ? { vanillaData: values['vanilla-data'], resourcePacks: values['resource-pack'] }
+      : undefined,
   };
 
   // --agent implies the persistent server: it is the watch flow, stripped for scripts.
   const watch = values.watch || values.agent;
+  if (watch && cli.textures) throw new Error('--vanilla-data and --resource-pack require a static preview');
   if (watch && values.check)
     throw new Error('--check currently supports static preview; use bewright check for live-model diagnostics');
   if (watch && !capture) {

@@ -1,5 +1,6 @@
 import { type State } from '../core/structure.js';
 import { registryBlocks, worldReadbackBlocks, registryBlock, minecraftBlock, type RegistryBlock } from './registry.js';
+import { customBlock } from './bedrock-pack.js';
 export type GeometryKind =
   | 'cube'
   | 'air'
@@ -32,6 +33,7 @@ export type GeometryKind =
   | 'candle'
   | 'sign'
   | 'door'
+  | 'custom'
   | 'placeholder';
 export type Material = Readonly<{
   color: string;
@@ -360,14 +362,17 @@ for (const [name, m] of Object.entries(baseMaterials)) {
   if (color && color !== m.color) baseMaterials[name] = Object.freeze({ ...m, color });
 }
 export const materials: Readonly<Record<string, Material>> = Object.freeze(baseMaterials);
+const customMaterial: Material = Object.freeze({ color: '#747884', geometry: 'custom', colorSource: 'pack' });
+export const materialDefinition = (name: string): Material | undefined =>
+  materials[name] ?? (customBlock(name) ? customMaterial : undefined);
 export const colors: Readonly<Record<string, string>> = Object.freeze(
   Object.fromEntries(Object.entries(materials).map(([k, v]) => [k, v.color])),
 );
 export const materialName = (s: State) => s.name.replace(/^minecraft:/, '');
 export function material(name: string, states: State['states'] = {}): State {
   const state = minecraftBlock(name, states),
-    entry = materials[materialName(state)];
-  if (entry.geometry !== 'cube')
+    entry = materialDefinition(materialName(state));
+  if (entry?.geometry !== 'cube')
     throw new Error(
       `Expected a supported full-cube material: ${name}; use minecraftBlock for a diagnostic placeholder`,
     );

@@ -4,15 +4,17 @@ import { material } from '../blocks/materials.js';
 import { visualGeometry } from '../blocks/shapes.js';
 import { collisionBoxes } from '../authoring/traversal.js';
 import { toJavaBlockState } from '../targets/java/blocks.js';
+import { customBlock } from '../blocks/bedrock-pack.js';
 
 import type { BlockSupportGate as Gate, BlockSupportReport, BuildingBlockSupportReport } from '../blocks/support-types.js';
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
 /** Query the actual adapters; do not maintain a second, drifting support whitelist. */
 export function blockSupport(state: State): BlockSupportReport {
+  const addon = customBlock(state.name);
   let registry: Gate;
   try {
     validateBlockState(state);
-    registry = { status: 'supported', detail: '完整状态通过固定基岩注册表校验' };
+    registry = { status: 'supported', detail: addon ? '完整状态通过行为包声明校验' : '完整状态通过固定基岩注册表校验' };
   } catch (error) {
     registry = { status: 'unsupported', detail: message(error) };
   }
@@ -37,7 +39,7 @@ export function blockSupport(state: State): BlockSupportReport {
       const result = visualGeometry(state, () => null);
       preview = result.placeholder
         ? { status: 'unsupported', detail: result.placeholder }
-        : { status: 'supported', detail: '有预览几何；连接形状仍取决于邻居' };
+        : { status: 'supported', detail: addon ? '可显示方块轮廓；资源包模型需在静态预览中加载' : '有预览几何；连接形状仍取决于邻居' };
     } catch (error) {
       preview = { status: 'unsupported', detail: message(error) };
     }

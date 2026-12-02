@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { minecraftBlock, registryBlock, registryBlocks, registrySource } from '../../blocks/registry.js';
 import { block } from '../../core/structure.js';
 import { materials } from '../../blocks/materials.js';
+import { loadBedrockBehaviorPack } from '../../blocks/bedrock-pack.js';
 import { PROJECT_ROOT } from '../../project/paths.js';
 import { blockSupport, buildingBlockSupport } from '../../content/block-support.js';
 import { findBuilding } from '../../content/discover.js';
@@ -19,6 +20,7 @@ Searches the pinned Bedrock block registry and reports preview geometry coverage
   --limit N       number of matches to print (default 30)
   --report        write artifacts/block-coverage.json
   --name NAME     check one block, filling pinned default states
+  --behavior-pack DIR  register custom blocks from a behavior pack before checking a name or building (repeatable)
   --states JSON   typed state overrides with --name (e.g. '{"hanging":true}')
   --building ID   check every placed state in a building, with counts and coordinates
   --content DIR   additional building content root
@@ -32,6 +34,7 @@ export async function blocksCommand(argv: string[]) {
       limit: { type: 'string', default: '30' },
       report: { type: 'boolean' },
       name: { type: 'string' },
+      'behavior-pack': { type: 'string', multiple: true },
       states: { type: 'string' },
       building: { type: 'string' },
       content: CONTENT_OPTION,
@@ -44,6 +47,7 @@ export async function blocksCommand(argv: string[]) {
   if (!Number.isSafeInteger(limit) || limit < 1 || limit > 2000) throw new Error('--limit must be 1..2000');
   if (values.name && values.building) throw new Error('Choose --name or --building');
   if (values.states && !values.name) throw new Error('--states requires --name');
+  for (const path of values['behavior-pack'] ?? []) loadBedrockBehaviorPack(path);
   if (values.name || values.building) {
     let matches;
     if (values.name) {

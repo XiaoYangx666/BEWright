@@ -180,6 +180,7 @@ function integer(value: unknown, key: string): number {
 /** Converts the Bedrock-oriented IR state into a Java block-state palette entry. */
 export function toJavaBlockState(state: State): JavaBlockState {
   const bedrockName = state.name.replace(/^minecraft:/, '');
+  if (bedrockName.includes(':')) throw new Error(`Java conversion does not support custom Bedrock block ${state.name}`);
   const name = `minecraft:${renamed[bedrockName] ?? bedrockName}`;
   const properties: Record<string, string> = {};
   for (const [key, value] of Object.entries(state.states)) {

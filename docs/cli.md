@@ -117,6 +117,8 @@ node dist/cli/index.js preview demo-arch --param height=6 --name tall-arch
 | `--slice axis:min:max` | 保留 `min <= axis < max` |
 | `--view iso\|top\|front\|side` | 未用声明视图时的临时相机 |
 | `--style natural\|contrast` | 预览配色；声明视图的 style 会叠在其上 |
+| `--vanilla-data DIR` | 静态预览读取本机基岩版 `Content/data` 内的原版资源包，包括版本分层和 `__brarchive` |
+| `--resource-pack DIR` | 静态预览追加资源包目录，可重复，后面的资源包优先。加载地形贴图和 `models/` 下的模型 |
 | `--name <slug>` | 产物名，默认 `preview` |
 | `--width/--height N` | 视口尺寸，默认 1280×960 |
 | `--no-render` | 只生成网格，不启动浏览器 |

@@ -1,12 +1,14 @@
 import { join } from 'node:path';
 import { Components } from '../../core/components.js';
-import { assertBox, type Box, type Structure, type Vec3 } from '../../core/structure.js';
+import { assertBox, contains, type Box, type Structure, type Vec3 } from '../../core/structure.js';
 import { preparePreview, sliceRegion, type PreviewOptions } from '../../preview/selection.js';
 import { meshDiagnostics, type MeshDiagnostic } from '../../mesh/mesher.js';
 import { sceneMesher } from '../../mesh/scene.js';
 import { chunkOrigin, meshFingerprint, packMeshData } from '../../mesh/cache.js';
 import { LightField } from '../../mesh/light.js';
-import { materials, previewStyles } from '../../blocks/materials.js';
+import { materialDefinition, PLACEHOLDER_COLOR, previewStyles } from '../../blocks/materials.js';
+import { BedrockTextures, TexturedMesh, type PreviewModel, type TextureSettings, type TextureBatch } from '../../mesh/bedrock-textures.js';
+import { customBehaviorPacks } from '../../blocks/bedrock-pack.js';
 import { modelSession } from '../../content/model.js';
 import { atomicWrite } from '../../project/paths.js';
 import {
@@ -38,6 +40,7 @@ export type PreviewRenderOptions = {
   day: number;
   findings?: readonly Diagnostic[];
   reportDir?: string;
+  textures?: TextureSettings;
 };
 
 /** One render job: either an ad-hoc selection or a declared view. */
@@ -52,6 +55,7 @@ export type PreviewJob = Readonly<{
   fit?: 'geometry' | 'bounds';
   style?: Readonly<Record<string, string>>;
   title?: string;
+  previewModels?: readonly PreviewModel[];
 }>;
 
 export type PreviewRun = Readonly<{
@@ -63,6 +67,7 @@ export type PreviewRun = Readonly<{
   chunks: number;
   placeholderCells: number;
   lightMs: number;
+  texturedQuads?: number;
 }>;
 
 /**
@@ -77,6 +82,7 @@ type SharedPreview = {
   lights: Map<Structure, LightField | null>;
   /** Meshed geometry keyed by content, so camera-only views reuse one mesh. */
   meshes: Map<string, PreparedMesh>;
+  textures?: BedrockTextures;
 };
 
 type PreparedMesh = {
@@ -84,6 +90,8 @@ type PreparedMesh = {
   chunks: Map<string, Uint8Array>;
   quads: number;
   diagnostics: MeshDiagnostic[];
+  textures?: TextureBatch[];
+  chunkCount: number;
 };
 
 /** The job's scene plus the buffers it fetches, ready for one batched render. */
@@ -152,6 +160,7 @@ export async function preparePreviewJob(
           !job.build && !view.build && (!view.region || JSON.stringify(view.region) === JSON.stringify(region)),
       })),
       support: buildingBlockSupport(world, region),
+      customBehaviorPacks: customBehaviorPacks(),
     });
     return {
       run: {
@@ -184,8 +193,10 @@ export async function preparePreviewJob(
   const fingerprint = meshFingerprint(world, region, style, light !== null);
   let meshed = shared.meshes.get(fingerprint);
   if (!meshed) {
+    if (cli.textures) shared.textures ??= new BedrockTextures(cli.textures);
+    const textured = shared.textures ? new TexturedMesh(shared.textures) : undefined;
     const meshes = new Map(
-      [...sceneMesher(world, region, style, light).chunks()].filter(
+      [...sceneMesher(world, region, style, light, textured).chunks()].filter(
         (entry): entry is readonly [string, NonNullable<(typeof entry)[1]>] => entry[1] !== null,
       ),
     );
@@ -196,19 +207,33 @@ export async function preparePreviewJob(
     const chunks = new Map<string, Uint8Array>();
     let quads = 0;
     for (const [key, data] of meshes) {
+      quads += data.quads;
       if (!data.positions.length && !data.translucentPositions.length) continue;
       const prefix = `memory/meshes/${fingerprint}/${key}`;
       chunkFiles.push(prefix);
       chunks.set(prefix, packMeshData(data, chunkOrigin(key)));
-      quads += data.quads;
     }
-    meshed = { chunkFiles, chunks, quads, diagnostics: meshDiagnostics(meshes.values()) };
+    meshed = {
+      chunkFiles, chunks, quads, diagnostics: meshDiagnostics(meshes.values()),
+      textures: textured?.batches(), chunkCount: textured ? meshes.size : chunkFiles.length,
+    };
     shared.meshes.set(fingerprint, meshed);
   }
   const { chunkFiles, chunks, quads, diagnostics } = meshed;
+  const models = shared.textures && job.previewModels ? new TexturedMesh(shared.textures) : undefined;
+  let modelQuads = 0;
+  if (models) {
+    for (const placement of job.previewModels!) {
+      const [x, y, z] = placement.at;
+      if (!contains(region, x, y, z)) continue;
+      const baked = models.catalog.staticModel(placement);
+      models.emitModel(baked, x, y, z, light ? light.at(x, y, z) / 15 : 1, light ? light.skyAt(x, y, z) / 15 : 1);
+      modelQuads += baked.length;
+    }
+  }
   const legend = Object.keys(summary.materials).map((material) => {
     const short = material.replace('minecraft:', '');
-    return { name: short, color: style[short] ?? materials[short].color };
+    return { name: short, color: style[short] ?? materialDefinition(short)?.color ?? PLACEHOLDER_COLOR };
   });
   const scene: RenderScene = {
     bounds: summary.bounds!,
@@ -218,6 +243,7 @@ export async function preparePreviewJob(
     title: job.title ?? `${loaded.definition.name} / ${job.artifactName}`,
     diagnostics,
     markers: diagnosticMarkers(cli.findings ?? [], region),
+    textures: models ? [...(meshed.textures ?? []), ...models.batches()] : meshed.textures,
     legend,
     lighting: { ambient: cli.ambient, exposure: cli.exposure, curve: cli.curve, day: cli.day },
     ...(job.direction ? { direction: job.direction } : {}),
@@ -253,8 +279,9 @@ export async function preparePreviewJob(
       camera: job.camera,
       image: null,
       occupied: summary.occupied,
-      quads,
-      chunks: chunkFiles.length,
+      quads: quads + modelQuads,
+      ...(meshed.textures ? { texturedQuads: (scene.textures ?? []).reduce((sum, batch) => sum + batch.positions.length / 18, 0) } : {}),
+      chunks: meshed.chunkCount,
       placeholderCells: diagnostics.reduce((total, item) => total + item.count, 0),
       lightMs,
     },
@@ -275,6 +302,7 @@ export function declaredJob(view: BuildingView): PreviewJob {
     fit: view.fit,
     style: view.style,
     title: view.title,
+    previewModels: view.previewModels,
   };
 }
 

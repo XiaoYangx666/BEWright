@@ -2,6 +2,7 @@ import { validateBlockState } from './registry.js';
 import { type State, type Vec3 } from '../core/structure.js';
 export type Cuboid = [number, number, number, number, number, number];
 import { materials, materialName } from './materials.js';
+import { customBlock, customCollision } from './bedrock-pack.js';
 export { colors } from './materials.js';
 export const kind = materialName;
 export function fullCube(s: State | null) {
@@ -341,6 +342,10 @@ export function visualGeometry(
   neighbor: (delta: Vec3) => State | null,
 ): { boxes: Cuboid[]; placeholder?: string; boxColors?: readonly string[] } {
   validateVisual(s);
+  if (customBlock(s.name)) {
+    const collision = customCollision(s);
+    return { boxes: collision?.length ? collision : [[0, 0, 0, 1, 1, 1]] };
+  }
   const reason = materials[kind(s)].geometry === 'placeholder' ? materials[kind(s)].reason : undefined;
   if (reason) return { boxes: marker.map((b) => [...b]), placeholder: reason };
   const result = { boxes: supportedBoxes(s, neighbor) } as { boxes: Cuboid[]; boxColors?: readonly string[] };

@@ -6,6 +6,7 @@ import { PROJECT_ROOT, atomicWrite, fileRecord } from '../../project/paths.js';
 import { meshChunkDecoderSource } from '../../mesh/cache.js';
 import type { Box, Vec3 } from '../../core/structure.js';
 import type { DiagnosticMarker } from '../../preview/diagnostics.js';
+import type { TextureBatch } from '../../mesh/bedrock-textures.js';
 
 export type RenderLegendEntry = Readonly<{ name: string; color: string }>;
 
@@ -26,6 +27,7 @@ export type RenderScene = Readonly<{
   legend?: readonly RenderLegendEntry[];
   perspective?: boolean;
   lighting?: RenderLighting;
+  textures?: readonly TextureBatch[];
 }>;
 
 export type RenderOptions = Readonly<{
@@ -69,6 +71,30 @@ function mime(path: string) {
   return MIME[path.slice(dot)] ?? 'application/octet-stream';
 }
 
+const textureAttributes = [
+  ['positions', 'position', 3],
+  ['uvs', 'uv', 2],
+  ['shades', 'shade', 1],
+  ['lights', 'light', 1],
+  ['skies', 'sky', 1],
+] as const;
+const texturedMeshPath = '/__textured_mesh__.bin';
+
+function packTexturedMesh(batches: readonly TextureBatch[]) {
+  const vertices = batches.reduce((total, batch) => total + batch.positions.length / 3, 0);
+  const values = new Float32Array(vertices * 8);
+  let offset = 0;
+  const groups = batches.map((batch) => {
+    const start = offset;
+    for (const [source] of textureAttributes) {
+      values.set(batch[source], offset);
+      offset += batch[source].length;
+    }
+    return { material: batch.material, offset: start, vertices: batch.positions.length / 3 };
+  });
+  return { groups, bytes: Buffer.from(values.buffer) };
+}
+
 /**
  * Headless Three.js renderer for generated mesh buffers. Starts a throwaway
  * localhost server so the browser can fetch chunk buffers, then closes both.
@@ -84,10 +110,17 @@ export async function renderScenes(options: RenderOptions): Promise<RenderResult
     ['/three/three.module.js', threeModule],
     ['/three/three.core.js', new URL('./three.core.js', threeModule)],
   ]);
+  let texturedMesh: Buffer | undefined;
 
   const server = createServer(async (req, res) => {
     try {
       const pathname = new URL(req.url ?? '/', 'http://localhost').pathname;
+      if (pathname === texturedMeshPath && texturedMesh) {
+        res.setHeader('Content-Type', 'application/octet-stream');
+        res.setHeader('Cache-Control', 'no-store');
+        res.end(texturedMesh);
+        return;
+      }
       if (pathname === '/__render__') {
         res.setHeader('Content-Type', 'text/html');
         res.end('<!doctype html><meta charset="utf-8"><title>blockwright render</title><body></body>');
@@ -158,8 +191,12 @@ export async function renderScenes(options: RenderOptions): Promise<RenderResult
     const results: RenderResult[] = [];
     const names = options.only ?? Object.keys(options.scenes);
     for (const name of names) {
-      const scene = options.scenes[name];
-      if (!scene) throw new Error(`Unknown scene: ${name}`);
+      const source = options.scenes[name];
+      if (!source) throw new Error(`Unknown scene: ${name}`);
+      const { textures, ...metadata } = source;
+      const packed = textures?.length ? packTexturedMesh(textures) : undefined;
+      texturedMesh = packed?.bytes;
+      const scene = { ...metadata, textures: packed?.groups };
       const view = options.viewOverrides?.[name] ?? scene.view ?? 'iso';
       const metrics = (await page.evaluate(
         async (payload) =>
@@ -168,7 +205,7 @@ export async function renderScenes(options: RenderOptions): Promise<RenderResult
       )) as Omit<RenderResult, 'screenshot' | 'includingScreenshotMs'>;
       // A scene that names chunk files but uploads no geometry means the cache
       // writer and this loader disagree; a silent blank PNG is not acceptable.
-      if (scene.chunkFiles.length && !metrics.drawCalls)
+      if ((scene.chunkFiles.length || scene.textures?.length) && !metrics.drawCalls)
         throw new Error(`Scene ${name} loaded no geometry from ${scene.chunkFiles.length} chunk file(s)`);
       const screenshot = resolve(outDir, `${name}-${view}.png`);
       const temporary = `${screenshot}.tmp-${process.pid}.png`;
@@ -244,6 +281,69 @@ function browserScript(base: string, width: number, height: number, background: 
       uniforms: lightingUniforms(), vertexShader: LIGHT_VERT_RGBA, fragmentShader: LIGHT_FRAG_RGBA,
       transparent: true, depthWrite: false, side: THREE.DoubleSide,
     });
+    const TEXTURE_VERT = \`precision highp float;
+      attribute vec3 position;attribute vec2 uv;attribute float shade;attribute float light;attribute float sky;
+      uniform mat4 modelViewMatrix;uniform mat4 projectionMatrix;
+      varying vec2 vUv;varying float vShade;varying float vLight;varying float vSky;
+      void main(){vUv=uv;vShade=shade;vLight=light;vSky=sky;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0);}\`;
+    const TEXTURE_FRAG = \`precision highp float;
+      uniform sampler2D uMap;uniform float uAmbient;uniform float uExposure;uniform float uCurve;uniform float uDay;
+      uniform float uCutoff;uniform float uBlend;
+      varying vec2 vUv;varying float vShade;varying float vLight;varying float vSky;
+      \${SRGB}
+      void main(){
+        vec4 texel=texture2D(uMap,vUv);
+        if(texel.a<uCutoff)discard;
+        float l=max(vLight,vSky*uDay);
+        float b=(uAmbient+(1.0-uAmbient)*pow(l,uCurve))*uExposure*vShade;
+        gl_FragColor=vec4(toSRGB(texel.rgb*b), mix(1.0,texel.a,uBlend));
+      }\`;
+    const textureCache = new Map();
+    function loadTexture({ texture, repeat }) {
+      const key = texture.id + '/' + repeat;
+      if (textureCache.has(key)) return textureCache.get(key);
+      const pending = (async () => {
+        const pixels = texture.pixels;
+        const map = pixels.png
+          ? await new THREE.TextureLoader().loadAsync(pixels.png)
+          : new THREE.DataTexture(Uint8Array.from(atob(pixels.rgba), value => value.charCodeAt(0)), pixels.width, pixels.height);
+        map.colorSpace = THREE.SRGBColorSpace;
+        map.wrapS = map.wrapT = repeat ? THREE.RepeatWrapping : THREE.ClampToEdgeWrapping;
+        map.magFilter = THREE.NearestFilter;
+        map.minFilter = THREE.NearestMipmapLinearFilter;
+        map.generateMipmaps = true;
+        map.needsUpdate = true;
+        return map;
+      })();
+      textureCache.set(key, pending);
+      return pending;
+    }
+    function buildTexturedMesh({ material, offset, vertices }, values, map, lighting) {
+      const geometry = new THREE.BufferGeometry();
+      for (const [, name, count] of ${JSON.stringify(textureAttributes)}) {
+        const end = offset + vertices * count;
+        geometry.setAttribute(name, new THREE.BufferAttribute(values.subarray(offset, end), count));
+        offset = end;
+      }
+      const blend = material.mode === 'blend';
+      const shader = new THREE.RawShaderMaterial({
+        uniforms: { ...lightingUniforms(lighting), uMap: { value: map },
+          uCutoff: { value: material.mode === 'cutout' ? 0.5 : blend ? 0.005 : 0 }, uBlend: { value: blend ? 1 : 0 } },
+        vertexShader: TEXTURE_VERT, fragmentShader: TEXTURE_FRAG,
+        transparent: blend, depthWrite: !blend, side: blend ? THREE.DoubleSide : THREE.FrontSide,
+      });
+      return new THREE.Mesh(geometry, shader);
+    }
+    async function loadTexturedMeshes(batches, lighting) {
+      if (!batches?.length) return [];
+      const data = fetch('${texturedMeshPath}').then((response) => {
+        if (!response.ok) throw new Error('Textured mesh download failed: ' + response.status);
+        return response.arrayBuffer();
+      });
+      const [buffer, maps] = await Promise.all([data, Promise.all(batches.map(({ material }) => loadTexture(material)))]);
+      const values = new Float32Array(buffer);
+      return batches.map((batch, index) => buildTexturedMesh(batch, values, maps[index], lighting));
+    }
     const applyLighting = (over) => {
       const uniforms = lightingUniforms(over);
       for (const material of [opaqueMaterial, translucentMaterial])
@@ -269,6 +369,7 @@ function browserScript(base: string, width: number, height: number, background: 
     // Geometries belonging to the scene currently on screen, disposed when the
     // next scene replaces them.
     const resident = [];
+    const residentMaterials = [];
     const buildGeometry = (positions, colors, alphas, lights, skies) => {      const geometry = new THREE.BufferGeometry();
       geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
       if (alphas) {
@@ -298,6 +399,8 @@ function browserScript(base: string, width: number, height: number, background: 
       // view's GPU buffers alive at once and could exhaust the renderer.
       for (const geometry of resident) geometry.dispose();
       resident.length = 0;
+      for (const material of residentMaterials) material.dispose();
+      residentMaterials.length = 0;
       const group = new THREE.Scene();
       const geometries = resident;
       for (const prefix of scene.chunkFiles) {
@@ -314,6 +417,11 @@ function browserScript(base: string, width: number, height: number, background: 
           const geometry = buildGeometry(translucent, chunk.translucentColors, chunk.translucentAlphas, chunk.translucentLights, chunk.translucentSkies);
           geometries.push(geometry); group.add(new THREE.Mesh(geometry, translucentMaterial));
         }
+      }
+      for (const mesh of await loadTexturedMeshes(scene.textures, scene.lighting)) {
+        geometries.push(mesh.geometry);
+        residentMaterials.push(mesh.material);
+        group.add(mesh);
       }
       const bounds = scene.bounds;
       const center = new THREE.Vector3(...bounds.min).add(new THREE.Vector3(...bounds.max)).multiplyScalar(0.5);

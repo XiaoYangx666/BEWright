@@ -1,6 +1,7 @@
 export { TARGET } from './target.js';
 export { registrySource, registryBlocks, registryBlock, validateBlockState, minecraftBlock } from './registry.js';
 export type { RegistryBlock } from './registry.js';
+export { loadBedrockBehaviorPack } from './bedrock-pack.js';
 export { applyBedrockWallConnections, isWallBlock, wallConnectionsAt } from './connections.js';
 export type { WallConnections } from './connections.js';
 export {

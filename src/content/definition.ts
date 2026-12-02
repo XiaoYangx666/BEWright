@@ -1,6 +1,7 @@
 import { assertBox, Structure, type Box, type Vec3 } from '../core/structure.js';
 import type { Components } from '../core/components.js';
 import type { BuildingCheckResult, ModelCheckContext } from '../authoring/diagnostics.js';
+import type { PreviewModel } from '../mesh/bedrock-textures.js';
 
 /** A building module returns a raw Structure or a layered Components model. */
 export type BuildingModel = Structure | Components;
@@ -34,6 +35,8 @@ export type BuildingView = Readonly<{
   fit?: 'geometry' | 'bounds';
   /** Preview-only colour overrides; never changes exported block data. */
   style?: Readonly<Record<string, string>>;
+  /** Static resource-pack models drawn only in this view, without changing its blocks or export. */
+  previewModels?: readonly PreviewModel[];
 }>;
 
 /**

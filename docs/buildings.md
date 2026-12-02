@@ -121,6 +121,22 @@ params: {
 | `direction` / `eye` / `target` | 相机控制；有 `eye` 时使用透视相机 |
 | `fit` | `geometry`（按可见顶点取景，默认）或 `bounds` |
 | `style` | 仅预览用的颜色覆盖，不改变方块数据 |
+| `previewModels` | 静态预览用的资源包模型列表。每项指定 `geometry`、`texture`、`at`，可选 `yaw`、`hiddenBones` 和 `render`。需要 `preview --resource-pack` |
+
+### 基岩版自定义方块与贴图
+
+在建筑模块中注册行为包，再用 `minecraftBlock` 构造方块。路径可指向外部项目中的行为包。
+
+```ts
+import { loadBedrockBehaviorPack, minecraftBlock } from 'bewright';
+
+loadBedrockBehaviorPack(new URL('../../bp/', import.meta.url));
+const speaker = minecraftBlock('addon:speaker', { 'minecraft:cardinal_direction': 'west' });
+```
+
+BEWright 读取行为包的状态声明和常用放置 traits，校验状态后保留原始命名空间和状态类型。基岩版载入导出的结构时应启用对应行为包和资源包。Java 导出会拒绝没有 Java 映射的自定义基岩方块。`blocks --name ... --behavior-pack bp` 可单独检查一个方块。
+
+用 `preview --vanilla-data "<Minecraft>/Content/data" --resource-pack rp` 渲染真实贴图。原版方块从资源包读取表面贴图，沿用 BEWright 现有的几何类型。自定义方块渲染采用资源包的骨骼立方体、逐面或盒式 UV、材质实例，以及能静态求值的方块状态条件。未加载贴图或无法求值时，预览使用基础轮廓或代表色。实时预览当前使用代表色。实体动画和脚本驱动的外观由游戏处理；`previewModels` 可声明实体的静态外观。
 
 声明视图通过 CLI 使用：
 

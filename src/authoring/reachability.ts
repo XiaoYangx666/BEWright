@@ -1,6 +1,6 @@
 import { collisionBoxes } from './traversal.js';
 import { contains, type Box, type Structure, type Vec3 } from '../core/structure.js';
-import { materials } from '../blocks/materials.js';
+import { materialDefinition } from '../blocks/materials.js';
 import { fromMessage, type Diagnostic } from './diagnostics.js';
 
 /**
@@ -116,7 +116,7 @@ export function modelIssues(world: Structure, bounds: Box, options: StandardIssu
       return;
     }
     const state = world.palette[id]!;
-    if (materials[state.name.replace('minecraft:', '')]!.geometry === 'placeholder') {
+    if (materialDefinition(state.name.replace('minecraft:', ''))?.geometry === 'placeholder') {
       const message = `${state.name} 没有确认的视觉几何`;
       if (!issues.some((issue) => issue.message.includes(message))) {
         const issue = fromMessage(message, 'model.placeholder-geometry', { kind: 'geometry', id: state.name });

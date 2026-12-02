@@ -1,7 +1,8 @@
 import { Structure, CHUNK, contains, type Box, type State, type Vec3 } from '../core/structure.js';
-import { colorProfile, materials, PLACEHOLDER_COLOR } from '../blocks/materials.js';
-import { visualGeometry, colors, fullCube, kind, validateVisual } from '../blocks/shapes.js';
+import { colorProfile, materialDefinition, PLACEHOLDER_COLOR } from '../blocks/materials.js';
+import { visualGeometry, fullCube, kind, validateVisual } from '../blocks/shapes.js';
 import { lightEmission } from './light.js';
+import type { TexturedMesh } from './bedrock-textures.js';
 export type LightSampler = {
   at(x: number, y: number, z: number): number;
   skyAt(x: number, y: number, z: number): number;
@@ -62,15 +63,15 @@ function paletteMeshProfile(world: Structure, overrides: Readonly<Record<string,
   }
   const prior = cached.styles.get(styleKey);
   if (prior) return prior;
-  const geometryKind = world.palette.map((s) => s ? materials[kind(s)].geometry : 'void');
+  const geometryKind = world.palette.map((s) => s ? materialDefinition(kind(s))?.geometry : 'void');
   const profile: PaletteMeshProfile = {
-    geometryKind,
+    geometryKind: geometryKind.map((geometry) => geometry ?? 'void'),
     cube: world.palette.map(fullCube),
-    opacity: world.palette.map((s) => s ? (materials[kind(s)].opacity ?? 1) : 1),
+    opacity: world.palette.map((s) => s ? (materialDefinition(kind(s))?.opacity ?? 1) : 1),
     emission: world.palette.map((s) => s ? lightEmission(s) : 0),
     color: world.palette.map((s) => {
       if (s) validateVisual(s);
-      const hex = s ? (style[kind(s)] ?? colors[kind(s)]) : undefined;
+      const hex = s ? (style[kind(s)] ?? materialDefinition(kind(s))?.color) : undefined;
       if (s && !hex) throw new Error(`No POC visual model: ${s.name}`);
       return [0, 2, 4].map((i) => {
         const srgb = parseInt((hex ?? '#ffffff').slice(1 + i, 3 + i), 16) / 255;
@@ -92,6 +93,7 @@ export function mesh(
   chunkKey?: string,
   overrides: Readonly<Record<string, string>> = {},
   light?: LightSampler | null,
+  textured?: TexturedMesh,
 ): MeshData {
   const { cube, opacity: opacityCache, emission: emissionCache, color: colorCache, geometryKind, staticGeometry } =
     paletteMeshProfile(world, overrides);
@@ -180,11 +182,18 @@ export function mesh(
       }
     }
     const order = sign > 0 ? TRIANGLE_POSITIVE : TRIANGLE_NEGATIVE;
+    const material = diagnostic ? undefined : textured?.catalog.face(world.palette[id]!, axis, sign, opacity);
     for (let t = 0; t < 6; t++) {
       const j = order[t],
         a = j === 1 || j === 2 ? 1 : 0,
         b = j >= 2 ? 1 : 0;
-      positionWriter.triple(ox + dux * a + dvx * b, oy + duy * a + dvy * b, oz + duz * a + dvz * b);
+      const x = ox + dux * a + dvx * b, y = oy + duy * a + dvy * b, z = oz + duz * a + dvz * b;
+      if (material) {
+        const uv: [number, number] = axis === 0 ? [-z * sign, y] : axis === 1 ? [x, z * sign] : [x * sign, y];
+        textured!.emit(material, [x, y, z], uv, shade, level, sky);
+        continue;
+      }
+      positionWriter.triple(x, y, z);
       colorWriter.triple(color[0] * shade, color[1] * shade, color[2] * shade);
       lightWriter.value(level);
       skyWriter.value(sky);
@@ -318,6 +327,14 @@ export function mesh(
   visitSpecial((x, y, z, id) => {
       const s = world.palette[id]!;
       if (cube[id]) return;
+      const model = geometryKind[id] === 'custom' ? textured?.catalog.model(s) : undefined;
+      if (model) {
+        const level = light ? Math.max(light.at(x, y, z), emissionCache[id]) / 15 : 1;
+        const sky = light ? light.skyAt(x, y, z) / 15 : 1;
+        textured!.emitModel(model, x, y, z, level, sky);
+        quads += model.length;
+        return;
+      }
       const geometry = staticGeometry[id] ?? visualGeometry(s, ([dx, dy, dz]) => world.palette[get([x + dx, y + dy, z + dz])]);
       if (geometry.placeholder) {
         const key = id + '|' + geometry.placeholder;

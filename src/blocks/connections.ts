@@ -19,7 +19,8 @@ export type WallConnections = Readonly<{
 }>;
 
 export function isWallBlock(name: string): boolean {
-  return wallRe.test(name.replace(/^minecraft:/, ''));
+  const key = name.replace(/^minecraft:/, '');
+  return !key.includes(':') && wallRe.test(key);
 }
 
 function isLeaf(name: string): boolean {

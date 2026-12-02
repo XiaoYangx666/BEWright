@@ -1,4 +1,5 @@
 import { registryBlock } from '../blocks/registry.js';
+import { customBlock, customCollision } from '../blocks/bedrock-pack.js';
 import { contains, type Box, type State, type Vec3, Structure } from '../core/structure.js';
 
 export type Aabb = [number, number, number, number, number, number];
@@ -33,6 +34,10 @@ const WALK_STEP = 0.6;
  */
 export function collisionBoxes(state: State | null): CollisionSupport {
   if (!state || state.name === 'minecraft:air') return { kind: 'supported', boxes: [] };
+  if (customBlock(state.name)) {
+    const boxes = customCollision(state);
+    return boxes ? { kind: 'supported', boxes } : { kind: 'unknown', reason: 'unsupported custom block collision' };
+  }
   const name = state.name.replace(/^minecraft:/, '');
   if (name.endsWith('_stairs')) {
     const direction = Number(state.states.weirdo_direction);

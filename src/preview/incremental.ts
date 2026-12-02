@@ -4,6 +4,7 @@ import { sceneMesher } from '../mesh/scene.js';
 import { packMeshData } from '../mesh/cache.js';
 import { LightField } from '../mesh/light.js';
 import type { BuildingBlockSupportReport } from '../blocks/support-types.js';
+import { customBlockFingerprint, loadBedrockBehaviorPack } from '../blocks/bedrock-pack.js';
 
 export type PreviewSnapshot = {
   palette: (State | null)[];
@@ -15,6 +16,7 @@ export type PreviewSnapshot = {
   light?: boolean;
   views?: { name: string; title?: string; camera: PreviewSnapshot['camera']; available: boolean }[];
   support?: BuildingBlockSupportReport;
+  customBehaviorPacks?: string[];
 };
 
 /** Keeps unchanged mesh buffers across independently generated structures. */
@@ -28,11 +30,13 @@ export class IncrementalPreview {
 
   update(snapshot: PreviewSnapshot) {
     const started = performance.now();
+    for (const path of snapshot.customBehaviorPacks ?? []) loadBedrockBehaviorPack(path);
     const world = new Structure();
     const ids = snapshot.palette.map((state) => (state ? world.intern(state) : 0));
     const semantic = snapshot.palette.map((state) =>
       state
-        ? JSON.stringify([state.name, Object.entries(state.states).sort(([a], [b]) => a.localeCompare(b))])
+        ? JSON.stringify([state.name, Object.entries(state.states).sort(([a], [b]) => a.localeCompare(b)),
+          customBlockFingerprint(state.name)])
         : 'void',
     );
     const hashes = new Map<string, string>();

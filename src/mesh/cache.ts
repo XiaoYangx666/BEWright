@@ -1,7 +1,8 @@
 import { createHash } from 'node:crypto';
 import { readFile, readdir, rm } from 'node:fs/promises';
 import { join, relative } from 'node:path';
-import { CHUNK, type Box, type Structure } from '../core/structure.js';
+import { CHUNK, type Box, type State, type Structure } from '../core/structure.js';
+import { customBlockFingerprint } from '../blocks/bedrock-pack.js';
 import { atomicWrite } from '../project/paths.js';
 import type { MeshData, MeshDiagnostic } from './mesher.js';
 import type { LightCacheRef } from './light-cache.js';
@@ -430,6 +431,7 @@ export function meshFingerprint(world: Structure, region: Box, style: Readonly<R
   const hash = createHash('sha256');
   hash.update(`v${MESH_CACHE_VERSION}|r${region.min.join(',')}:${region.max.join(',')}|l${lit ? 1 : 0}|s`);
   for (const name of Object.keys(style).sort()) hash.update(`${name}=${style[name]};`);
+  hash.update(JSON.stringify(world.palette.map(visualState)));
   // Chunk keys sort lexicographically, which is stable regardless of insertion order.
   for (const key of [...world.chunks.keys()].sort()) {
     hash.update(key);
@@ -447,8 +449,9 @@ export function meshConfigFingerprint(region: Box, style: Readonly<Record<string
 }
 
 export function meshWorldSignature(world: Structure) {
-  const palette = createHash('sha256').update(JSON.stringify(world.palette)).digest('hex');
-  const codes = world.palette.map((state) => createHash('sha256').update(JSON.stringify(state)).digest());
+  const states = world.palette.map(visualState);
+  const palette = createHash('sha256').update(JSON.stringify(states)).digest('hex');
+  const codes = states.map((state) => createHash('sha256').update(JSON.stringify(state)).digest());
   const chunks: Record<string, string> = {};
   for (const [key, chunk] of world.chunks) {
     const semantic = Buffer.allocUnsafe(chunk.cells.length * 8);
@@ -456,6 +459,11 @@ export function meshWorldSignature(world: Structure) {
     chunks[key] = createHash('sha256').update(semantic).digest('hex').slice(0, 16);
   }
   return { palette, chunks };
+}
+
+function visualState(state: State | null) {
+  const fingerprint = state && customBlockFingerprint(state.name);
+  return fingerprint ? [state, fingerprint] : state;
 }
 
 /** Live prefixes and file names in a mesh cache directory, for index validation. */
