@@ -156,23 +156,48 @@ export function recordTerrain(
           target.air(x, y, z, 'terrain');
           cut++;
         }
+      const topSite: TerrainSite = {
+        x,
+        z,
+        height: top,
+        rise: top - recipe.base,
+        slope,
+        depth: 0,
+        layer: 'surface',
+        existing,
+      };
+      const topSurface = options.materials.surface ? options.materials.surface(topSite) : undefined;
+      // Explicitly returning `null` from `surface()` marks a bare-rock cliff column:
+      // skip the soil band as well so sheer rock faces do not expose a uniform dirt stripe.
+      const bareRock = topSurface === null;
       for (let y = top; y >= bottom; y--) {
         const depth = top - y;
         const layer: TerrainSite['layer'] =
-          depth === 0 ? 'surface' : depth <= soilDepth && options.materials.soil ? 'soil' : 'rock';
-        const site: TerrainSite = {
-          x,
-          z,
-          height: top,
-          rise: top - recipe.base,
-          slope,
-          depth,
-          layer,
-          existing,
-        };
+          depth === 0
+            ? bareRock
+              ? 'rock'
+              : 'surface'
+            : !bareRock && depth <= soilDepth && options.materials.soil
+              ? 'soil'
+              : 'rock';
+        const site: TerrainSite =
+          depth === 0 && !bareRock
+            ? topSite
+            : {
+                x,
+                z,
+                height: top,
+                rise: top - recipe.base,
+                slope,
+                depth,
+                layer,
+                existing,
+              };
         const material =
-          layer === 'surface'
-            ? (options.materials.surface?.(site) ?? options.materials.soil?.(site) ?? options.materials.rock(site))
+          depth === 0
+            ? bareRock
+              ? options.materials.rock(site)
+              : (topSurface ?? options.materials.soil?.(site) ?? options.materials.rock(site))
             : layer === 'soil'
               ? options.materials.soil!(site)
               : options.materials.rock(site);

@@ -36,6 +36,8 @@ export type PlateauSpec = Readonly<{
    * instead of a transition band. A waterfall needs something to fall off.
    */
   cliff?: readonly ('x-' | 'x+' | 'z-' | 'z+')[];
+  /** Low-frequency outline wobble in blocks (0 = strict rectangle; >0 = organic headland/cliff edge). */
+  roughness?: number;
 }>;
 
 export type RidgeSpec = Readonly<{
@@ -282,11 +284,11 @@ export function terrainRecipe(spec: TerrainRecipeSpec): TerrainRecipe {
     ? fbmNoise({ seed: spec.seed, scale: detail.scale, octaves: detail.octaves ?? 3, channel: detail.channel ?? 0 })
     : null;
   const roughnessFields = new Map<string, Field2>();
-  const roughnessField = (profile: MountainProfile) => {
-    const key = `${profile.id}`;
+  const roughnessField = (id: string, scale = 64) => {
+    const key = `${id}:${scale}`;
     const existing = roughnessFields.get(key);
     if (existing) return existing;
-    const created = fbmNoise({ seed: seedFor(spec.seed, 71), scale: 64, octaves: 3, channel: profile.id.length });
+    const created = fbmNoise({ seed: seedFor(spec.seed, 71), scale, octaves: 3, channel: id.length });
     roughnessFields.set(key, created);
     return created;
   };
@@ -307,7 +309,7 @@ export function terrainRecipe(spec: TerrainRecipeSpec): TerrainRecipe {
       const reach = Math.max(0, profile.crestHalfWidth) + profile.shoulderRun + profile.faceRun + profile.skirtRun;
       if (distance > reach) continue;
       const roughness = profile.roughness ?? 0;
-      const wobble = roughness > 0 ? (roughnessField(profile).at(x, z) - 0.5) * 2 * roughness : 0;
+      const wobble = roughness > 0 ? (roughnessField(profile.id).at(x, z) - 0.5) * 2 * roughness : 0;
       const shaped = mountainHeight(profile, Math.max(0, distance + wobble), base);
       if (shaped <= base) continue;
       // A mountain may not fill a gorge it crosses: it wins only where it is
@@ -316,26 +318,42 @@ export function terrainRecipe(spec: TerrainRecipeSpec): TerrainRecipe {
       const strength = falloff(distance, reach);
       if (strength > cutStrength) height = Math.max(height, shaped);
     }
+    let plateauOverride: number | null = null;
+    let plateauTransition: number | null = null;
     for (const plateau of plateaus) {
-      const inside = x >= plateau.x0 && x <= plateau.x1 && z >= plateau.z0 && z <= plateau.z1;
+      const roughness = plateau.roughness ?? 0;
+      const edgeWobble = roughness > 0 ? (roughnessField(`plateau:${plateau.id}`, 24).at(x, z) - 0.5) * 2 * roughness : 0;
+      const x0 = plateau.x0 + edgeWobble;
+      const x1 = plateau.x1 + edgeWobble;
+      const z0 = plateau.z0 + edgeWobble;
+      const z1 = plateau.z1 + edgeWobble;
+      const inside = x >= x0 && x <= x1 && z >= z0 && z <= z1;
       if (inside) {
-        height = plateau.top;
+        // Overlapping plateaus resolve order-independently: a lower platform
+        // never silently carves a sheer notch out of a higher plateau's top.
+        plateauOverride = plateauOverride === null ? plateau.top : Math.max(plateauOverride, plateau.top);
         continue;
       }
-      const dx = x < plateau.x0 ? plateau.x0 - x : x > plateau.x1 ? x - plateau.x1 : 0;
-      const dz = z < plateau.z0 ? plateau.z0 - z : z > plateau.z1 ? z - plateau.z1 : 0;
+      const dx = x < x0 ? x0 - x : x > x1 ? x - x1 : 0;
+      const dz = z < z0 ? z0 - z : z > z1 ? z - z1 : 0;
       // A `cliff` side has no transition band: outside it the plateau has no
       // influence at all, which is what makes a vertical face.
       const cliff = plateau.cliff ?? [];
       if (
-        (dx > 0 && cliff.includes(x < plateau.x0 ? 'x-' : 'x+')) ||
-        (dz > 0 && cliff.includes(z < plateau.z0 ? 'z-' : 'z+'))
+        (dx > 0 && cliff.includes(x < x0 ? 'x-' : 'x+')) ||
+        (dz > 0 && cliff.includes(z < z0 ? 'z-' : 'z+'))
       )
         continue;
       const distance = Math.hypot(dx, dz);
       if (distance > plateau.transition) continue;
       const t = 1 - distance / plateau.transition;
-      height = Math.max(height, plateau.outer + (plateau.top - plateau.outer) * t);
+      const sloped = plateau.outer + (plateau.top - plateau.outer) * t;
+      plateauTransition = plateauTransition === null ? sloped : Math.max(plateauTransition, sloped);
+    }
+    if (plateauOverride !== null) {
+      height = plateauTransition !== null ? Math.max(plateauOverride, plateauTransition) : plateauOverride;
+    } else if (plateauTransition !== null) {
+      height = Math.max(height, plateauTransition);
     }
     for (const saddle of saddles) {
       const mx = (saddle.a[0] + saddle.b[0]) / 2;

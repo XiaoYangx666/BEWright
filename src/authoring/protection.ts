@@ -42,6 +42,8 @@ export type ProtectionZone = Readonly<{
   skyFromY?: number;
   /** 该区域允许出现的方块名（`minecraft:` 前缀可省）。缺省表示只允许空气。 */
   allow?: readonly string[];
+  /** When true, components sharing `zone.owner` may write inside this zone (e.g. room furniture). */
+  allowOwner?: boolean;
   /** 额外人读说明，进入诊断消息。 */
   note?: string;
 }>;
@@ -192,10 +194,13 @@ export class ProtectionRegistry {
     const violations: ProtectionViolation[] = [];
     const placing = occupation.state !== null && occupation.state.name !== 'minecraft:air';
     if (!placing) return violations;
+    const actorObj = diagnosticObject(occupation.object);
+    const actorOwner = actorObj.owner ?? actorObj.id;
     for (const cell of occupation.cells) {
       const [x, y, z] = cell;
       const block = world.get(x, y, z) ?? null;
       for (const zone of this.covering(x, y, z)) {
+        if (zone.allowOwner && actorOwner === zone.owner) continue;
         const reason = this.verdict(zone, occupation.state, x, y, z);
         if (reason) violations.push({ cell: [...cell] as Vec3, reason, zone, block });
       }
@@ -226,7 +231,7 @@ export class ProtectionRegistry {
    * 对**已提交**的模型重新检查全部契约。检查基于最终几何，不依赖生成时的乐观判断，
    * 所以合法桥梁、悬挑、树枝、瀑布只要落在契约允许的范围内就不会被误报。
    */
-  audit(world: Structure, options: Readonly<{ skyLimit?: (zone: ProtectionZone) => number }> = {}): ProtectionViolation[] {
+  audit(world: Structure, options: Readonly<{ skyLimit?: (zone: ProtectionZone) => number; cellOwner?: (position: Vec3) => string | undefined }> = {}): ProtectionViolation[] {
     const violations: ProtectionViolation[] = [];
     const occupied = (block: State | null) => !!block && block.name !== 'minecraft:air';
     for (const zone of this.list()) {
@@ -240,6 +245,7 @@ export class ProtectionRegistry {
           for (let z = zone.region.min[2]; z < zone.region.max[2]; z++) {
             const block = world.get(x, y, z) ?? null;
             if (!occupied(block)) continue;
+            if (effective.allowOwner && options.cellOwner?.([x, y, z]) === effective.owner) continue;
             const reason = this.verdict(effective, block, x, y, z);
             if (reason) violations.push({ cell: [x, y, z], reason, zone, block });
           }

@@ -39,6 +39,12 @@ export function authoredCellRole(world: Structure, position: Vec3): Construction
   return records.get(world)?.claims.get(position.join(','))?.role;
 }
 
+/** Component id or owner that last authored a cell inside a scene. */
+export function authoredCellOwner(world: Structure, position: Vec3): string | undefined {
+  const object = records.get(world)?.claims.get(position.join(','))?.object;
+  return object?.owner ?? object?.id;
+}
+
 export function registerAuthoringCheck(world: Structure, id: string, check: AuthoringCheck): void {
   const entry = records.get(world);
   if (!entry) throw new Error('Register checks through an authoring scene');

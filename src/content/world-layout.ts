@@ -7,11 +7,14 @@ import { findBuilding, type ContentOptions } from './discover.js';
 import { loadBuilding, type LoadedBuilding } from './load.js';
 import { buildModel } from './model.js';
 
+export type LayoutConflictPolicy = 'overwrite' | 'keep' | 'error';
+
 type Placement = {
   id: string;
   building: string;
   origin: Vec3;
   rotation: Rotation;
+  priority: number;
   params: BuildingArgs;
 };
 
@@ -41,17 +44,20 @@ function coordinates(value: unknown, label: string): Vec3 {
 export async function readWorldLayout(file: string) {
   const path = resolve(file);
   const raw: unknown = JSON.parse((await readFile(path, 'utf8')).replace(/^\uFEFF/, ''));
-  const layout = object(raw, 'layout', ['name', 'spawn', 'seed', 'placements']);
+  const layout = object(raw, 'layout', ['name', 'spawn', 'seed', 'conflict', 'placements']);
   const name = string(layout.name, 'layout.name');
   const spawn = coordinates(layout.spawn, 'layout.spawn');
   const seed = layout.seed === undefined ? 0 : layout.seed;
   if (typeof seed !== 'number' || !Number.isSafeInteger(seed)) throw new Error('layout.seed must be an integer');
+  const conflict = (layout.conflict === undefined ? 'overwrite' : layout.conflict) as LayoutConflictPolicy;
+  if (conflict !== 'overwrite' && conflict !== 'keep' && conflict !== 'error')
+    throw new Error('layout.conflict must be "overwrite", "keep", or "error"');
   if (!Array.isArray(layout.placements) || !layout.placements.length)
     throw new Error('layout.placements must be a nonempty array');
   const ids = new Set<string>();
   const placements = layout.placements.map((value, index): Placement => {
     const label = `layout.placements[${index}]`;
-    const item = object(value, label, ['id', 'building', 'origin', 'rotation', 'params']);
+    const item = object(value, label, ['id', 'building', 'origin', 'rotation', 'priority', 'params']);
     const id = string(item.id, `${label}.id`);
     if (ids.has(id)) throw new Error(`Duplicate placement id: ${id}`);
     ids.add(id);
@@ -60,6 +66,9 @@ export async function readWorldLayout(file: string) {
     const rotation = item.rotation === undefined ? 0 : item.rotation;
     if (rotation !== 0 && rotation !== 90 && rotation !== 180 && rotation !== 270)
       throw new Error(`${label}.rotation must be 0, 90, 180, or 270`);
+    const priority = item.priority === undefined ? 0 : item.priority;
+    if (typeof priority !== 'number' || !Number.isFinite(priority))
+      throw new Error(`${label}.priority must be a finite number`);
     const overrides = item.params === undefined ? {} : object(item.params, `${label}.params`);
     const params: Record<string, number | string | boolean> = Object.create(null);
     for (const [key, value] of Object.entries(overrides)) {
@@ -67,9 +76,9 @@ export async function readWorldLayout(file: string) {
         throw new Error(`${label}.params.${key} must be a number, boolean, or string`);
       params[key] = value;
     }
-    return { id, building, origin, rotation, params };
+    return { id, building, origin, rotation, priority, params };
   });
-  return { path, name, spawn, seed, placements };
+  return { path, name, spawn, seed, conflict, placements };
 }
 
 export function findLayoutBuilding(layoutPath: string, reference: string, options: ContentOptions) {
@@ -105,10 +114,20 @@ export async function composeWorldLayout(
   const loaded = new Map<string, LoadedBuilding>();
   const min: Vec3 = [Infinity, Infinity, Infinity];
   const max: Vec3 = [-Infinity, -Infinity, -Infinity];
+  const conflict: LayoutConflictPolicy = layout.conflict ?? 'overwrite';
+  const ordered = layout.placements
+    .map((placement, index) => ({ placement, index }))
+    .sort((a, b) =>
+      conflict === 'keep'
+        ? (b.placement.priority ?? 0) - (a.placement.priority ?? 0) || a.index - b.index
+        : (a.placement.priority ?? 0) - (b.placement.priority ?? 0) || a.index - b.index,
+    )
+    .map(({ placement }) => placement);
+  const ownerByCell = conflict === 'error' ? new Map<string, string>() : null;
   const results = [];
   let cells = 0;
   let explicitAir = 0;
-  for (const placement of layout.placements) {
+  for (const placement of ordered) {
     if (selected.size && !selected.has(placement.id)) continue;
     if (excluded.has(placement.id)) continue;
     const reference = placement.building;
@@ -135,6 +154,7 @@ export async function composeWorldLayout(
     const identity = spec.rotation === 0 && spec.mirror === 'none';
     let placed = 0;
     let overlaps = 0;
+    let skipped = 0;
     model.forEach((x, y, z, id) => {
       const state = model.palette[id]!;
       const air = state.name === 'minecraft:air';
@@ -163,12 +183,23 @@ export async function composeWorldLayout(
       const previousId = world.getId(px, py, pz);
       if (previousId) {
         overlaps++;
+        if (conflict === 'error') {
+          const previousOwner = ownerByCell?.get(`${px},${py},${pz}`) ?? 'an earlier placement';
+          throw new Error(
+            `Placement "${placement.id}" conflicts with "${previousOwner}" at ${px},${py},${pz} (layout.conflict="error")`,
+          );
+        }
+        if (conflict === 'keep') {
+          skipped++;
+          return;
+        }
         if (world.palette[previousId]?.name === 'minecraft:air') explicitAir--;
       } else {
         cells++;
       }
       if (air) explicitAir++;
       world.setId(px, py, pz, mapped);
+      if (ownerByCell) ownerByCell.set(`${px},${py},${pz}`, placement.id);
       placed++;
       if (px < min[0]) min[0] = px;
       if (py < min[1]) min[1] = py;
@@ -177,9 +208,9 @@ export async function composeWorldLayout(
       if (py + 1 > max[1]) max[1] = py + 1;
       if (pz + 1 > max[2]) max[2] = pz + 1;
     }, region);
-    results.push({ ...placement, building: definition.id, params, bounds, offset, cells: placed, overlaps });
+    results.push({ ...placement, building: definition.id, params, bounds, offset, cells: placed, overlaps, skipped });
   }
   if (!cells && !options.allowEmpty) throw new Error('Selected placements contain no blocks to write');
   const bounds = { min, max };
-  return { world, bounds, placements: results, cells, explicitAir };
+  return { world, bounds, conflict, placements: results, cells, explicitAir };
 }

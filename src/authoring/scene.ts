@@ -10,6 +10,7 @@ import {
 import { DiagnosticError, coordinateDiagnostic, type Diagnostic } from './diagnostic-core.js';
 import {
   attachAuthoringChecks,
+  authoredCellOwner,
   authoredCellRole,
   checkAuthoredModel,
   recordAuthoringPlan,
@@ -112,10 +113,19 @@ export type SceneOptions = Readonly<{
   /** An existing structure remains the sole voxel authority. */
   world?: Structure;
 }>;
+export type ScopedOverlap = Readonly<{
+  /** Component ids / owners this component is explicitly allowed to replace. */
+  allow: readonly string[];
+  /** Also allow replacing natural terrain (default true). */
+  includeTerrain?: boolean;
+}>;
+
 export type ComponentOptions = Readonly<{
   bounds?: Box;
-  /** Ordinary objects may replace terrain. Replacing other construction is explicit. */
-  overlap?: 'empty' | 'terrain' | 'replace' | ((existing: State | null, position: Vec3) => boolean);
+  /** Explicit owner label (used to match protected zones such as a room interior). */
+  owner?: string;
+  /** Ordinary objects may replace terrain. Scoped allowlists restrict replacement to named owners. */
+  overlap?: 'empty' | 'terrain' | 'replace' | ScopedOverlap | ((existing: State | null, position: Vec3) => boolean);
 }>;
 type Reader = Pick<Structure, 'get'>;
 type GeometryCheck<R> = (world: Reader, result: R) => readonly Diagnostic[];
@@ -166,6 +176,23 @@ export type RoomOpening = Readonly<{
   fill?: AuthoringMaterial | null;
 }>;
 
+export type RoomDoorAnchor = Readonly<{
+  side: RoomSide;
+  /** World threshold position at floorY + 1 (center of opening). */
+  position: Vec3;
+  /** Cell immediately outside the doorway at floorY + 1. */
+  outside: Vec3;
+  /** Outward direction matching repo convention: 0=+X, 1=-X, 2=+Z, 3=-Z. */
+  facing: 0 | 1 | 2 | 3;
+}>;
+
+export type RoomProtectionOptions = Readonly<{
+  /** Protect the room interior air volume against external components (default true). */
+  interior?: boolean;
+  /** Clear depth in blocks outside each open doorway (default 1; 0 disables). */
+  openingClearance?: number;
+}>;
+
 export type RoomSpec = Readonly<{
   footprint: RectXZ;
   floorY: number;
@@ -180,6 +207,8 @@ export type RoomSpec = Readonly<{
   beam?: AuthoringMaterial;
   ceiling?: AuthoringMaterial;
   openings?: readonly RoomOpening[];
+  /** Register interior and doorway clearance envelopes in scene.protection. */
+  protect?: boolean | RoomProtectionOptions;
 }>;
 
 export type SceneValleyStreamSpec = Omit<
@@ -218,7 +247,7 @@ export class AuthoringScene {
     });
     this.protection = new ProtectionRegistry(this.bounds, { rules: this.#rules });
     attachAuthoringChecks(this.world, this.protection);
-    registerAuthoringCheck(this.world, 'scene.protection', (world) => auditProtection(world, this.protection));
+    registerAuthoringCheck(this.world, 'scene.protection', (world) => auditProtection(world, this.protection, { cellOwner: (pos) => authoredCellOwner(world, pos) }));
   }
 
   #available(id: string): void {
@@ -229,18 +258,29 @@ export class AuthoringScene {
 
   #options(id: string, options: ComponentOptions): Omit<ConstructionRequest, 'build'> {
     const overlap = options.overlap ?? 'terrain';
+    const isTerrainCell = (state: State | null, position: Vec3) => {
+      const role = authoredCellRole(this.world, position);
+      return role === 'terrain' || (role === undefined && isTerrainSurface(state?.name ?? null));
+    };
     const allowed =
       typeof overlap === 'function'
         ? overlap
-        : overlap === 'terrain'
-          ? (state: State | null, position: Vec3) => {
-              const role = authoredCellRole(this.world, position);
-              return role === 'terrain' || (role === undefined && isTerrainSurface(state?.name ?? null));
-            }
-          : () => overlap === 'replace';
+        : typeof overlap === 'object'
+          ? (() => {
+              const allowSet = new Set(overlap.allow);
+              const includeTerrain = overlap.includeTerrain ?? true;
+              return (state: State | null, position: Vec3) => {
+                const owner = authoredCellOwner(this.world, position);
+                if (owner !== undefined && allowSet.has(owner)) return true;
+                return includeTerrain && isTerrainCell(state, position);
+              };
+            })()
+          : overlap === 'terrain'
+            ? isTerrainCell
+            : () => overlap === 'replace';
     return {
       id,
-      object: { kind: 'component', id },
+      object: { kind: 'component', id, ...(options.owner ? { owner: options.owner } : {}) },
       bounds: this.#region(options.bounds),
       protection: this.protection,
       rules: this.#rules,
@@ -694,7 +734,7 @@ export class AuthoringScene {
     const matchOpening = (side: RoomSide, coord: number, y: number): RoomOpening | undefined =>
       openings.find((op) => op.side === side && coord >= op.from && coord <= op.to && y >= op.y0 && y <= op.y1);
 
-    return this.draw(
+    const result = this.draw(
       id,
       (kit) => {
         if (spec.floor || spec.plinth) {
@@ -750,15 +790,63 @@ export class AuthoringScene {
             }
           }
         }
+        const doors: RoomDoorAnchor[] = [];
+        for (const op of openings) {
+          if (op.fill) continue;
+          const mid = Math.floor((op.from + op.to) / 2);
+          const y = op.y0;
+          if (op.side === 'north') doors.push({ side: 'north', position: [mid, y, z0], outside: [mid, y, z0 - 1], facing: 3 });
+          else if (op.side === 'south') doors.push({ side: 'south', position: [mid, y, z1], outside: [mid, y, z1 + 1], facing: 2 });
+          else if (op.side === 'west') doors.push({ side: 'west', position: [x0, y, mid], outside: [x0 - 1, y, mid], facing: 1 });
+          else doors.push({ side: 'east', position: [x1, y, mid], outside: [x1 + 1, y, mid], facing: 0 });
+        }
         return {
           footprint: spec.footprint,
           floorY: spec.floorY,
           topY,
           bounds: { min: [x0, spec.floorY, z0], max: [x1 + 1, topY + 1, z1 + 1] } as Box,
+          doors,
         };
       },
       options,
     );
+    if (spec.protect) {
+      const cfg = spec.protect === true ? {} : spec.protect;
+      const protectInterior = cfg.interior ?? true;
+      const clearanceDepth = cfg.openingClearance ?? 1;
+      const owner = options.owner ?? id;
+      if (protectInterior && x1 - x0 >= 2 && z1 - z0 >= 2 && topY > spec.floorY + 1) {
+        this.protection.addVoid({
+          id: `${id}:interior`,
+          kind: 'room-interior',
+          owner,
+          allowOwner: true,
+          region: { min: [x0 + 1, spec.floorY + 1, z0 + 1], max: [x1, topY, z1] },
+        });
+      }
+      if (clearanceDepth > 0) {
+        let index = 0;
+        for (const op of openings) {
+          if (op.fill) continue;
+          const region: Box =
+            op.side === 'north'
+              ? { min: [op.from, op.y0, z0 - clearanceDepth], max: [op.to + 1, op.y1 + 1, z0] }
+              : op.side === 'south'
+                ? { min: [op.from, op.y0, z1 + 1], max: [op.to + 1, op.y1 + 1, z1 + 1 + clearanceDepth] }
+                : op.side === 'west'
+                  ? { min: [x0 - clearanceDepth, op.y0, op.from], max: [x0, op.y1 + 1, op.to + 1] }
+                  : { min: [x1 + 1, op.y0, op.from], max: [x1 + 1 + clearanceDepth, op.y1 + 1, op.to + 1] };
+          this.protection.addVoid({
+            id: `${id}:opening-${index++}`,
+            kind: 'door-clearance',
+            owner,
+            allowOwner: true,
+            region,
+          });
+        }
+      }
+    }
+    return result;
   }
 }
 

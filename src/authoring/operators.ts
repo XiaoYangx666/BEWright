@@ -30,9 +30,9 @@ export const CHECK_RULES = {
 export function auditProtection(
   world: Structure,
   protection: ProtectionRegistry,
-  options: Readonly<{ rule?: string }> = {},
+  options: Readonly<{ rule?: string; cellOwner?: (position: Vec3) => string | undefined }> = {},
 ): Diagnostic[] {
-  const violations = protection.audit(world);
+  const violations = protection.audit(world, { cellOwner: options.cellOwner });
   return protectionDiagnostics(violations, { rule: options.rule ?? 'protection.occupied' });
 }
 
