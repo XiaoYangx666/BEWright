@@ -11,7 +11,5 @@ export {
   countMcstructureCells,
 } from './world.js';
 export type { DirectStructureStream, WorldPlacement, WorldPlacementResult } from './world.js';
-export { exportWorldRegion } from './readback.js';
-export type { WorldReadbackOptions } from './readback.js';
-export { minecraftRunning, defaultMinecraftWorldsDir, worldInitBinary, createBedrockWorld } from './create.js';
+export { minecraftRunning, defaultMinecraftWorldsDir, createBedrockWorld } from './create.js';
 export type { NewWorldOptions, CreatedWorld } from './create.js';

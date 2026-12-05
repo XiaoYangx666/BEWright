@@ -31,8 +31,7 @@ import { modelSession } from './model.js';
 import { TARGET } from '../blocks/target.js';
 import { atomicWrite, manifest, within } from '../project/paths.js';
 import { DEFAULT_PROJECT, type ProjectContext } from '../project/context.js';
-import { mergeDiagnostics, countSeverities, type Diagnostic } from '../authoring/diagnostics.js';
-import { fromMeshDiagnostics } from '../authoring/diagnostic-adapters.js';
+import { mergeDiagnostics, countSeverities, type Diagnostic } from '../authoring/diagnostic-core.js';
 import { generateModel, runModelCheck, type GeneratedModel, type ModelCheckSummary } from './check.js';
 import {
   resolveTilePlan,
@@ -46,7 +45,7 @@ import type { LoadedBuilding } from './load.js';
 import { buildingOutputDir } from './output.js';
 
 /** mcstructure export budget; larger structures must be delivered as tiles. */
-export const EXPORT_VOLUME_BUDGET = 2_000_000;
+const EXPORT_VOLUME_BUDGET = 2_000_000;
 
 /**
  * Cut a region into export shards. Shard size is an artifact-file concern only:
@@ -56,7 +55,7 @@ export const EXPORT_VOLUME_BUDGET = 2_000_000;
  * clamped to the region edge, so a non-zero origin, negative coordinates and an
  * edge shard all keep their exact cells.
  */
-export function structureTileRegions(region: Box, shard: number): Box[] {
+function structureTileRegions(region: Box, shard: number): Box[] {
   if (!Number.isSafeInteger(shard) || shard < 1)
     throw new Error(`Tile shard size must be a positive integer: ${shard}`);
   const regions: Box[] = [];
@@ -385,7 +384,9 @@ export async function runBuild(loaded: LoadedBuilding, request: BuildRequest = {
       await atomicWrite(structureFile, bytes);
       files.push(structureFile);
     } else if (request.structurePath) {
-      throw new Error(`Building "${definition.id}" exceeds the single-file budget. Export without --output to write tiles.`);
+      throw new Error(
+        `Building "${definition.id}" exceeds the single-file budget. Export without --output to write tiles.`,
+      );
     } else if (!resolvedTiles) {
       throw new Error(
         `Structure volume ${volume} exceeds the ${EXPORT_VOLUME_BUDGET} budget; declare a tile plan for ${definition.id}`,
@@ -574,4 +575,19 @@ export function describeBuilding(loaded: LoadedBuilding, project: ProjectContext
     params: definition.params ?? {},
     views: defaultViews(definition).map((view) => view.name),
   };
+}
+
+function fromMeshDiagnostics(diagnostics: readonly MeshDiagnostic[], view?: string): Diagnostic[] {
+  return diagnostics.map((diagnostic) => ({
+    rule: `geometry.${diagnostic.code}`,
+    severity: 'error' as const,
+    object: { kind: 'geometry', id: diagnostic.name },
+    target: diagnostic.samples[0]
+      ? { kind: 'cell' as const, position: [...diagnostic.samples[0]] as [number, number, number] }
+      : { kind: 'region' as const },
+    message: `${diagnostic.name}: ${diagnostic.reason}（${diagnostic.count} 格）`,
+    source: view ? `mesh:${view}` : 'mesh',
+    conclusive: true,
+    data: { count: diagnostic.count, states: diagnostic.states, samples: diagnostic.samples },
+  }));
 }

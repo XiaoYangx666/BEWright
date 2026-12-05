@@ -7,7 +7,7 @@ import { PackFiles, readJsonc } from './pack-files.js';
 
 type Value = State['states'][string];
 type Domains = Record<string, readonly Value[]>;
-export type BlockComponents = Readonly<Record<string, unknown>>;
+type BlockComponents = Readonly<Record<string, unknown>>;
 type BlockFile = {
   'minecraft:block'?: {
     description: {

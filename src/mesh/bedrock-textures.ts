@@ -139,7 +139,7 @@ function decodeTga(data: Buffer): PixelData | undefined {
   return { rgba: pixels.toString('base64'), width, height };
 }
 
-export function vanillaPackPaths(data: string): string[] {
+function vanillaPackPaths(data: string): string[] {
   const root = resolve(data, 'resource_packs');
   const names = readdirSync(root, { withFileTypes: true })
     .filter((entry) => entry.isDirectory())

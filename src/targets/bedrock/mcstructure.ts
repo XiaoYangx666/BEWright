@@ -29,7 +29,7 @@ export function parseMcstructureFormatVersion(raw: string | number | undefined):
   return version;
 }
 
-export type McstructureExportOptions = Readonly<{
+type McstructureExportOptions = Readonly<{
   /** Layout version to write; 1 by default. */
   formatVersion?: McstructureFormatVersion;
 }>;

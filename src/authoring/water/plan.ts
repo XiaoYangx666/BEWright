@@ -1,6 +1,6 @@
 import { contains, type Vec3 } from '../../core/structure.js';
 import { coordinateDiagnostic, type Diagnostic, type DiagnosticObject } from '../diagnostic-core.js';
-import type { SurfaceQuery } from '../surface.js';
+import { SurfaceQuery } from '../surface.js';
 import {
   WATER_RULES,
   type WaterColumn,
@@ -9,8 +9,8 @@ import {
   type WaterSegmentPlan,
   type WaterSegmentSpec,
   type WaterSystemSpec,
+  segmentObject,
 } from './contracts.js';
-import { segmentObject } from './geometry.js';
 
 function objectOf(spec: WaterSystemSpec): DiagnosticObject {
   if (spec.object) return typeof spec.object === 'string' ? { kind: 'water-system', id: spec.object } : spec.object;

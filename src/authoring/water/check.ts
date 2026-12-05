@@ -1,8 +1,7 @@
 import { contains, type State, type Structure, type Vec3 } from '../../core/structure.js';
 import { coordinateDiagnostic, type Diagnostic, type DiagnosticObject } from '../diagnostic-core.js';
 import { collisionBoxes } from '../traversal.js';
-import { WATER_RULES, type WaterPlan } from './contracts.js';
-import { segmentObject } from './geometry.js';
+import { WATER_RULES, type WaterPlan, segmentObject } from './contracts.js';
 
 export type WaterCheckOptions = Readonly<{
   /** Treat water as continuous only when neighbouring cells are at most this far apart. */

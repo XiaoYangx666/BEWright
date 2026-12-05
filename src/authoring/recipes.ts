@@ -1,5 +1,5 @@
 import type { Box, State, Structure, Vec3 } from '../core/structure.js';
-import { coordinateDiagnostic, type Diagnostic, type DiagnosticObject } from './diagnostics.js';
+import { coordinateDiagnostic, type Diagnostic, type DiagnosticObject } from './diagnostic-core.js';
 import { SurfaceQuery } from './surface.js';
 import {
   commitConstruction,

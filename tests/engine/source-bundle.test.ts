@@ -22,14 +22,19 @@ test('a source bundle preserves layout instances, pulls in shared modules, and r
   const fixture = {
     'package.json': '{"name":"private-authoring-workspace","type":"module"}',
     'maps/tour.json': JSON.stringify({
-      name: 'Tour', spawn: [4, 7, 8], seed: 17,
+      name: 'Tour',
+      spawn: [4, 7, 8],
+      seed: 17,
       placements: [
         { id: 'north', building: 'sample', origin: [0, 7, 1], params: { gold: false } },
         { id: 'south', building: '../buildings/sample', origin: [2, 7, 1], rotation: 90, params: { gold: true } },
       ],
     }),
     'buildings/sample/blockwright.building.json': JSON.stringify({
-      schemaVersion: 1, id: 'sample', name: 'Sample', entry: './building.ts',
+      schemaVersion: 1,
+      id: 'sample',
+      name: 'Sample',
+      entry: './building.ts',
     }),
     'buildings/sample/building.ts': `
       import { Structure, defineBuilding } from 'bewright';
@@ -48,7 +53,8 @@ test('a source bundle preserves layout instances, pulls in shared modules, and r
     'buildings/sample/output/preview.png': 'preview',
     'buildings/sample/.env': 'local-only',
     'shared/theme.ts': "export { color } from './colors.js';",
-    'shared/colors.ts': "import { minecraftBlock } from 'blockwright/blocks';\nexport const color = (gold: boolean) => minecraftBlock(gold ? 'gold_block' : 'stone');",
+    'shared/colors.ts':
+      "import { minecraftBlock } from 'bewright/blocks';\nexport const color = (gold: boolean) => minecraftBlock(gold ? 'gold_block' : 'stone');",
     'shared/data/extra.json': '{}',
   };
   for (const [name, value] of Object.entries(fixture)) {
@@ -58,7 +64,12 @@ test('a source bundle preserves layout instances, pulls in shared modules, and r
   }
   const layout = await readWorldLayout(file);
   const content = { roots: [buildingRoot] };
-  const report = await packSourceLayout(layout, { root: project, output, include: [join(project, 'shared/data')], content });
+  const report = await packSourceLayout(layout, {
+    root: project,
+    output,
+    include: [join(project, 'shared/data')],
+    content,
+  });
   assert.equal(report.buildings, 1);
   assert.equal(report.placements, 2);
   assert.deepEqual(report.externalImports, []);
@@ -86,8 +97,10 @@ test('a source bundle preserves layout instances, pulls in shared modules, and r
   const unpacked = await readWorldLayout(join(extracted, 'layout.json'));
   assert.deepEqual(unpacked.spawn, layout.spawn);
   assert.equal(unpacked.seed, layout.seed);
-  assert.deepEqual(unpacked.placements.map(({ building, ...instance }) => instance),
-    layout.placements.map(({ building, ...instance }) => instance));
+  assert.deepEqual(
+    unpacked.placements.map(({ building, ...instance }) => instance),
+    layout.placements.map(({ building, ...instance }) => instance),
+  );
   registerContentResolution();
   const model = await composeWorldLayout(unpacked, { edition: 'bedrock', content: {}, only: [], skipAir: false });
   assert.equal(model.world.get(0, 7, 1)?.name, 'minecraft:stone');

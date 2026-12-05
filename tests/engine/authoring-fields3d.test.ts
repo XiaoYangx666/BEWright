@@ -38,7 +38,10 @@ test('3D simplex IS degenerate on the integer lattice, unlike 2D', () => {
   const cube = [];
   for (let x = 0; x < 8; x++) for (let y = 0; y < 8; y++) for (let z = 0; z < 8; z++) cube.push(raw3d.at(x, y, z));
   const zeros3d = cube.filter((value) => value === 0).length;
-  assert.ok(zeros3d > cube.length * 0.4, `3D should be zero on a large share of integer points, got ${zeros3d}/${cube.length}`);
+  assert.ok(
+    zeros3d > cube.length * 0.4,
+    `3D should be zero on a large share of integer points, got ${zeros3d}/${cube.length}`,
+  );
 
   // 所以按方块采样 3D 噪声**必须**先偏移，latticeSafe3 是正确性前提，不是可选装饰。
   const [ox, oy, oz] = latticeSafe3(941);
@@ -165,7 +168,7 @@ test('the framework ships no material palettes of its own', async () => {
   // 边界：这两个工具是机制，不含任何方块名或默认材料。
   // 一旦有人往 fields.ts 里塞内置色板，这条会失败。
   const { readFileSync } = await import('node:fs');
-  const source = readFileSync(new URL('../../src/authoring/fields.ts', import.meta.url), 'utf8');
+  const source = readFileSync(new URL('../../src/authoring/terrain/fields.ts', import.meta.url), 'utf8');
   const body = source.slice(source.indexOf('export function weightedPick'));
   const palette = body.slice(0, body.indexOf('/** Slope of a height field'));
   for (const block of ['stone', 'dirt', 'grass_block', 'andesite', 'tuff', 'deepslate', 'sand'])

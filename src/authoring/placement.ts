@@ -11,7 +11,7 @@ import {
   DiagnosticError,
   type Diagnostic,
   type DiagnosticObject,
-} from './diagnostics.js';
+} from './diagnostic-core.js';
 import { protectionDiagnostics, type ProtectionRegistry, type ProtectionViolation } from './protection.js';
 import type { ProtectionRuleSet } from './rules.js';
 import type { SurfaceQuery, SurfaceClass } from './surface.js';

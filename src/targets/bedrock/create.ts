@@ -8,7 +8,7 @@ import { homedir } from 'node:os';
 import { TARGET } from '../../blocks/target.js';
 import { configuredWorldsDir } from '../../project/config.js';
 import { validateWorldFolderName } from '../../project/paths.js';
-import { requireSidecar, runSidecar, sidecarBinary } from '../../project/sidecar.js';
+import { requireSidecar, runSidecar } from '../../project/sidecar.js';
 
 const runTasklist = promisify(execFile);
 
@@ -19,7 +19,9 @@ export async function minecraftRunning(): Promise<string | undefined> {
       windowsHide: true,
       timeout: 4000,
     }).catch((error: Error) => {
-      throw new Error('Could not check whether Minecraft is running. For an isolated new world, use --local.', { cause: error });
+      throw new Error('Could not check whether Minecraft is running. For an isolated new world, use --local.', {
+        cause: error,
+      });
     });
     if (stdout.toLowerCase().includes(image.toLowerCase())) return image;
   }
@@ -72,10 +74,6 @@ async function readdirFirst(usersRoot: string): Promise<string> {
     if ((await stat(candidate).catch(() => undefined))?.isDirectory()) return candidate;
   }
   throw new Error(`No Bedrock minecraftWorlds directory found under ${usersRoot}; pass --worlds-dir explicitly`);
-}
-
-export function worldInitBinary() {
-  return sidecarBinary('blockwright-world-init');
 }
 
 function longParts(value: number): [number, number] {

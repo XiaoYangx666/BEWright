@@ -1,13 +1,8 @@
 import type { Box, State, Vec3 } from '../core/structure.js';
-import { coordinateDiagnostic, type Diagnostic, type DiagnosticObject } from './diagnostics.js';
+import { coordinateDiagnostic, type Diagnostic, type DiagnosticObject } from './diagnostic-core.js';
 import { SurfaceQuery } from './surface.js';
 import { collisionBoxes } from './traversal.js';
-import {
-  commitConstruction,
-  planConstruction,
-  type ConstructionMergeStats,
-  type ConstructionRole,
-} from './construction.js';
+import { type ConstructionMergeStats, type ConstructionRole } from './construction.js';
 import type { ProtectionRegistry } from './protection.js';
 import type { ProtectionRuleSet } from './rules.js';
 
@@ -61,14 +56,6 @@ export type RoadProfile = Readonly<{
   /** Protection zones consulted while planning. */
   object: DiagnosticObject | string;
 }>;
-
-export const DEFAULT_ROAD_PROFILE: Omit<RoadProfile, 'object'> = {
-  width: 3,
-  maxStepUp: 1,
-  maxStepDown: 1,
-  strategy: 'stairs',
-  bridgeFromHeight: 1,
-};
 
 export type RoadPlanOptions = Readonly<{
   /** Polyline the route follows; each point is a waypoint, inclusive. */
@@ -543,61 +530,6 @@ export function recordRoadPaving(
 }
 
 /**
- * Plan, validate and commit a pavement as one operation group.
- *
- * A refused plan (a callback that throws, an impossible block state, a
- * protection conflict) leaves the model exactly as it was.
- */
-export function paveRoad(
-  kit: RoadBuildTarget,
-  plan: RoadPlan,
-  materials: RoadMaterials,
-  options: RoadBuildOptions = {},
-): RoadPaving {
-  if (!plan.feasible)
-    throw new Error(`Refusing to pave an infeasible road: ${plan.diagnostics.map((item) => item.message).join('; ')}`);
-  let recorded: RoadPaving = {
-    placed: 0,
-    skipped: 0,
-    removed: 0,
-    cells: plan.cells,
-    diagnostics: plan.diagnostics,
-    committed: false,
-  };
-  const object: DiagnosticObject =
-    typeof plan.profile.object === 'string' ? { kind: 'route', id: plan.profile.object } : plan.profile.object;
-  const construction = planConstruction(kit.s, {
-    id: object.id,
-    object,
-    ...(options.protection ? { protection: options.protection } : {}),
-    ...(options.rules ? { rules: options.rules } : {}),
-    // A route owns the ground it crosses: its cut/fill is planned, and what it
-    // may *not* touch is declared through protection zones and rules.
-    excavationAuthorized: true,
-    build: (sink) => {
-      recorded = recordRoadPaving(sink, plan, materials);
-    },
-  });
-  if (!construction.feasible)
-    return {
-      ...recorded,
-      placed: 0,
-      skipped: recorded.skipped,
-      committed: false,
-      diagnostics: construction.diagnostics,
-    };
-  const applied = commitConstruction(kit.s, construction);
-  return {
-    ...recorded,
-    placed: applied.written,
-    removed: applied.removed,
-    committed: true,
-    diagnostics: construction.diagnostics,
-    merges: construction.merges,
-  };
-}
-
-/**
  * Direction index (0=+X 1=-X 2=+Z 3=-Z) naming the **tall side** of a stair.
  *
  * A stair's high half has to sit on the uphill side: climbing, that is the way
@@ -607,10 +539,11 @@ export function paveRoad(
  */
 export function stairDirectionFor(plan: RoadPlan, cell: RoadCell): number {
   const at = (step: number) => plan.cells.find((candidate) => candidate.step === step && candidate.lateral === 0);
+  const current = at(cell.step) ?? cell;
   const next = at(cell.step + 1);
   const previous = at(cell.step - 1);
-  // Direction of travel into this tread: the way the player walks onto it.
-  const travel = previous ? directionFrom(previous, cell) : directionFrom(cell, next ?? cell);
+  // Direction of travel along the road centreline so side lanes share the tread facing.
+  const travel = previous ? directionFrom(previous, current) : directionFrom(current, next ?? current);
   // Climbing, the high half is ahead; stepping down, it is behind.
   return cell.rise < 0 ? oppositeDirection(travel) : travel;
 }
@@ -634,30 +567,42 @@ function oppositeDirection(direction: number): number {
  * it reads the real collision boxes of the final model, so a missing slab, a
  * fence across the path or a leaf blocking the corridor is caught here.
  */
+/** Standing surface height on the cell edge facing `(dx, dz)` from real collision boxes. */
+function edgeSurfaceTop(
+  boxes: readonly (readonly [number, number, number, number, number, number])[],
+  dx: number,
+  dz: number,
+): number {
+  const edgeBoxes = boxes.filter((box) => {
+    if (dx > 0 && box[3] < 0.75) return false;
+    if (dx < 0 && box[0] > 0.25) return false;
+    if (dz > 0 && box[5] < 0.75) return false;
+    if (dz < 0 && box[2] > 0.25) return false;
+    return true;
+  });
+  const source = edgeBoxes.length ? edgeBoxes : boxes;
+  return source.reduce((top, box) => Math.max(top, box[4]), 0);
+}
+
 export function roadPassability(
   world: Pick<import('../core/structure.js').Structure, 'get'>,
   plan: RoadPlan,
-  options: Readonly<{ headroom?: number }> = {},
+  options: Readonly<{ headroom?: number; allowJump?: boolean }> = {},
 ): Diagnostic[] {
   const object: DiagnosticObject =
     typeof plan.profile.object === 'string' ? { kind: 'route', id: plan.profile.object } : plan.profile.object;
   const diagnostics: Diagnostic[] = [];
   const headroom = options.headroom ?? 2;
+  const maxStepUp = options.allowJump ? plan.profile.maxStepUp : Math.min(plan.profile.maxStepUp, 0.6);
+  const maxStepDown = plan.profile.maxStepDown;
   const order = [...plan.cells].sort((a, b) => a.step - b.step || a.lateral - b.lateral);
-  let previous: RoadCell | null = null;
+  const previousByLateral = new Map<
+    number,
+    { cell: RoadCell; boxes: readonly (readonly [number, number, number, number, number, number])[] }
+  >();
   for (const cell of order) {
-    /*
-     * The pavement block is at `cell.y`; its collision top is the walking
-     * height. `blockY` and `walkY` are separate concepts, so the check reads the
-     * deck block itself (not the cell under it) and looks for headroom *above*
-     * it — otherwise a correctly paved road would report its own deck as a
-     * blockage.
-     */
     const deck = world.get(cell.x, cell.y, cell.z) ?? null;
-    const collision = collisionBoxes(deck);
-    const supportTop =
-      collision.kind === 'supported' ? collision.boxes.reduce((top, box) => Math.max(top, box[4]), 0) : 0;
-    if (deck === null) {
+    if (deck === null || deck.name === 'minecraft:air') {
       diagnostics.push(
         coordinateDiagnostic({
           rule: ROAD_RULES.unpaved,
@@ -669,6 +614,9 @@ export function roadPassability(
       );
       continue;
     }
+    const collision = collisionBoxes(deck);
+    const supportTop =
+      collision.kind === 'supported' ? collision.boxes.reduce((top, box) => Math.max(top, box[4]), 0) : 0;
     if (supportTop < 0.5) {
       diagnostics.push(
         coordinateDiagnostic({
@@ -683,9 +631,6 @@ export function roadPassability(
       );
       continue;
     }
-    // A fill section has to actually rest on something. A deck left floating
-    // over the gap it was planned to fill is not a road, and nothing below the
-    // deck used to be checked at all.
     if (cell.fill > 0 && !cell.bridge) {
       for (let depth = 1; depth <= cell.fill; depth++) {
         const below = world.get(cell.x, cell.y - depth, cell.z);
@@ -705,8 +650,8 @@ export function roadPassability(
     }
     for (let offset = 1; offset <= headroom; offset++) {
       const state = world.get(cell.x, cell.y + offset, cell.z);
-      const collision = collisionBoxes(state);
-      if (collision.kind === 'unknown') {
+      const headCollision = collisionBoxes(state);
+      if (headCollision.kind === 'unknown') {
         diagnostics.push(
           coordinateDiagnostic({
             rule: ROAD_RULES.impassable,
@@ -720,7 +665,7 @@ export function roadPassability(
         );
         continue;
       }
-      if (collision.boxes.length) {
+      if (headCollision.boxes.length) {
         diagnostics.push(
           coordinateDiagnostic({
             rule: ROAD_RULES.impassable,
@@ -732,42 +677,29 @@ export function roadPassability(
         );
       }
     }
-    // Step check against the previous centreline cell.
-    if (previous && cell.lateral === 0 && previous.lateral === 0) {
-      const rise = cell.y - previous.y;
-      const limit = rise >= 0 ? plan.profile.maxStepUp : plan.profile.maxStepDown;
-      if (Math.abs(rise) > limit)
+    // Check real collision step interface across every lane (catches reversed stairs & lateral drops).
+    const prev = previousByLateral.get(cell.lateral);
+    if (prev && collision.kind === 'supported') {
+      const dx = Math.sign(cell.x - prev.cell.x);
+      const dz = Math.sign(cell.z - prev.cell.z);
+      const exitY = prev.cell.y + edgeSurfaceTop(prev.boxes, dx, dz);
+      const entryY = cell.y + edgeSurfaceTop(collision.boxes, -dx, -dz);
+      const rise = entryY - exitY;
+      const limit = rise >= 0 ? maxStepUp : maxStepDown;
+      if (Math.abs(rise) > limit + 1e-6) {
         diagnostics.push(
           coordinateDiagnostic({
             rule: ROAD_RULES.stepTooHigh,
             object,
             position: [cell.x, cell.y, cell.z],
-            message: `第 ${cell.step} 步实际高差 ${rise}，超过玩家可行的 ${limit}`,
-            data: { rise, limit },
+            message: `第 ${cell.step} 步（横向 ${cell.lateral}）实际碰撞交界高差 ${rise.toFixed(2)}，超过允许的 ${limit}`,
+            data: { rise, limit, lateral: cell.lateral },
             source: 'road-check',
           }),
         );
+      }
     }
-    if (cell.lateral === 0) previous = cell;
+    if (collision.kind === 'supported') previousByLateral.set(cell.lateral, { cell, boxes: collision.boxes });
   }
   return diagnostics;
-}
-
-/** Route distance helper reused by buildings that need "how far from the path am I". */
-export function distanceToPolyline(x: number, z: number, waypoints: readonly [number, number][]): number {
-  // A one-point "polyline" is a point, not an empty route: without this the
-  // helper answered `Infinity`, which reads as "infinitely far from the path"
-  // and silently disables every distance-based rule built on it.
-  if (waypoints.length === 1) return Math.hypot(x - waypoints[0]![0], z - waypoints[0]![1]);
-  let best = Infinity;
-  for (let i = 1; i < waypoints.length; i++) {
-    const [ax, az] = waypoints[i - 1]!;
-    const [bx, bz] = waypoints[i]!;
-    const dx = bx - ax;
-    const dz = bz - az;
-    const lengthSquared = dx * dx + dz * dz;
-    const t = lengthSquared === 0 ? 0 : Math.max(0, Math.min(1, ((x - ax) * dx + (z - az) * dz) / lengthSquared));
-    best = Math.min(best, Math.hypot(x - ax - t * dx, z - az - t * dz));
-  }
-  return best;
 }

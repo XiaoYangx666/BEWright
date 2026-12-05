@@ -45,8 +45,8 @@ export const MESH_BUFFERS = [
   'translucentAlphas',
 ] as const;
 
-export type MeshBufferName = (typeof MESH_BUFFERS)[number];
-export type MeshBuffers = Record<MeshBufferName, Float32Array>;
+type MeshBufferName = (typeof MESH_BUFFERS)[number];
+type MeshBuffers = Record<MeshBufferName, Float32Array>;
 
 const MAGIC = 0xb1_0d_1e56;
 const HEADER_U32 = 9;
@@ -63,7 +63,7 @@ const FLAG_RAW_ALPHAS = 8;
 export const MESH_CACHE_VERSION = 7;
 
 /** Positions are chunk-local, so both packing and decoding need the chunk origin. */
-export type Origin = readonly number[];
+type Origin = readonly number[];
 
 const NEEDS_ORIGIN = 'Mesh positions are chunk-local, so the chunk origin is required';
 
@@ -414,7 +414,7 @@ export type MeshCacheIndex = {
 
 export const MESH_INDEX_FILE = 'index.json';
 
-export function emptyMeshCacheIndex(): MeshCacheIndex {
+function emptyMeshCacheIndex(): MeshCacheIndex {
   return { version: MESH_CACHE_VERSION, views: {} };
 }
 
@@ -487,7 +487,7 @@ export function cachedViewUsable(view: CachedView | undefined, files: ReadonlySe
 
 /** Writes `<baseName>.bin`; the caller composes the base name and reuses it as
  *  the prefix it records in `chunkFiles`, so writer and reader cannot drift. */
-export async function writePackedMesh(cacheDir: string, baseName: string, data: MeshData, origin: Origin) {
+async function writePackedMesh(cacheDir: string, baseName: string, data: MeshData, origin: Origin) {
   const buffer = packMeshData(data, origin);
   await atomicWrite(join(cacheDir, `${baseName}.bin`), buffer);
   return buffer.length;
@@ -498,7 +498,7 @@ export async function writePackedMesh(cacheDir: string, baseName: string, data: 
  * queue over one awaited file at a time. Kept bounded so a huge model cannot
  * hold thousands of packed buffers at once.
  */
-export const WRITE_CONCURRENCY = 16;
+const WRITE_CONCURRENCY = 16;
 
 export async function writePackedMeshes(
   cacheDir: string,
@@ -524,22 +524,19 @@ export async function writeMeshCacheIndex(cacheDir: string, index: MeshCacheInde
 /** Packed chunk names are `m<16 hex>.<chunk key>.bin`. */
 const PACKED_NAME = /^m[0-9a-f]{16}\..*\.bin$/;
 /** Pre-packed layout wrote one file per buffer; recognised so it is reclaimed. */
-const LEGACY_NAME = new RegExp(
-  `\\.(?:${['positions', 'colors', 'lights', 'skies', 'translucentPositions', 'translucentColors', 'translucentLights', 'translucentSkies', 'translucentAlphas'].join('|')})\\.bin$`,
-);
-
 /**
- * Drop packed chunks and legacy per-buffer files that the current index no
+ * Drop packed chunks that the current index no
  * longer references, so the cache tracks its content instead of growing.
  * Only files matching this cache's own naming are touched, so a directory shared
  * with other content is never collateral damage.
  */
 export async function pruneMeshCache(cacheDir: string, files: ReadonlySet<string>, index: MeshCacheIndex) {
   const live = new Set([MESH_INDEX_FILE]);
-  for (const view of Object.values(index.views)) for (const key of view.chunks) live.add(`${view.parts?.[key]?.prefix ?? view.prefix}.${key}.bin`);
+  for (const view of Object.values(index.views))
+    for (const key of view.chunks) live.add(`${view.parts?.[key]?.prefix ?? view.prefix}.${key}.bin`);
   await Promise.all(
     [...files]
-      .filter((file) => !live.has(file) && (PACKED_NAME.test(file) || LEGACY_NAME.test(file)))
+      .filter((file) => !live.has(file) && PACKED_NAME.test(file))
       .map((file) => rm(join(cacheDir, file), { force: true })),
   );
 }

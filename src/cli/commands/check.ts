@@ -4,7 +4,7 @@ import { findBuilding } from '../../content/discover.js';
 import { loadBuilding } from '../../content/load.js';
 import { runModelBuild } from '../../content/check.js';
 import { PROJECT_ROOT, atomicWrite, within } from '../../project/paths.js';
-import { formatDiagnostics, type Severity } from '../../authoring/diagnostics.js';
+import { formatDiagnostics, type Severity } from '../../authoring/diagnostic-core.js';
 import { hasAuthoringChecks } from '../../authoring/model-checks.js';
 import { buildingArgs, CONTENT_OPTION, PARAM_OPTION, contentOptions } from '../args.js';
 import { EXIT, UsageError } from '../errors.js';

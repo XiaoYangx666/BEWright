@@ -4,13 +4,7 @@ import { tree, leafCluster } from './tree.js';
 import { coordinateRandom } from './layout.js';
 import { SurfaceQuery } from './surface.js';
 import { simplex2D } from './terrain/fields.js';
-import {
-  growVegetation,
-  type PlantGenerator,
-  type SpeciesSpec,
-  type VegetationLayer,
-  type VegetationSpec,
-} from './vegetation.js';
+import { type PlantGenerator, type SpeciesSpec, type VegetationLayer, type VegetationSpec } from './vegetation.js';
 import type { RoadPlan } from './roads.js';
 import type { ProtectionRegistry } from './protection.js';
 
@@ -265,5 +259,3 @@ export function woodlandSpec(world: Structure, input: WoodlandSpec): VegetationS
     }),
   };
 }
-
-export const growWoodland = (world: Structure, spec: WoodlandSpec) => growVegetation(world, woodlandSpec(world, spec));

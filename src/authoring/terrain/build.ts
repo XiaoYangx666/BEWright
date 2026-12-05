@@ -1,4 +1,4 @@
-import { coordinateDiagnostic, type Diagnostic, type DiagnosticObject } from '../diagnostics.js';
+import { coordinateDiagnostic, type Diagnostic, type DiagnosticObject } from '../diagnostic-core.js';
 import type { Box, State, Structure, Vec3 } from '../../core/structure.js';
 import type { SurfaceQuery } from '../surface.js';
 import {

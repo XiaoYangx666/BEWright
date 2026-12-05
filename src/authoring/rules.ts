@@ -1,5 +1,5 @@
 import type { State, Vec3 } from '../core/structure.js';
-import type { DiagnosticObject } from './diagnostics.js';
+import type { DiagnosticObject } from './diagnostic-core.js';
 
 /**
  * 保护区规则：保护区契约的**可复用判据**，而不是保护区本身。
@@ -46,36 +46,6 @@ export type ProtectionRuleSet = readonly ProtectionRule[];
 
 const short = (name: string) => name.replace(/^minecraft:/, '');
 
-/** Whole-state block predicate; matches on name, suffix and state keys. */
-export function blockPattern(pattern: StatePattern): (block: State | null) => boolean {
-  if (!pattern.name && !pattern.names && !pattern.suffix && !pattern.states)
-    throw new Error('Empty state pattern would match every block; be explicit');
-  const names = new Set([...(pattern.names ?? []), ...(pattern.name ? [pattern.name] : [])].map(short));
-  const entries = Object.entries(pattern.states ?? {});
-  return (block) => {
-    if (!block) return false;
-    const name = short(block.name);
-    if (names.size && !names.has(name)) return false;
-    if (pattern.suffix && !name.endsWith(pattern.suffix)) return false;
-    for (const [key, expected] of entries) {
-      const value = block.states[key];
-      if (expected instanceof RegExp) {
-        if (value === undefined || !expected.test(String(value))) return false;
-      } else if (value !== expected) return false;
-    }
-    return true;
-  };
-}
-
-/** Negation, for "natural terrain" = terrain-like minus what buildings placed. */
-export function notPattern(pattern: (block: State | null) => boolean): (block: State | null) => boolean {
-  return (block) => !pattern(block);
-}
-
-export function anyPattern(...patterns: readonly ((block: State | null) => boolean)[]): (block: State | null) => boolean {
-  return (block) => patterns.some((pattern) => pattern(block));
-}
-
 function matchesObject(pattern: ObjectPattern, object: DiagnosticObject): boolean {
   const test = (value: string | RegExp | undefined, actual: string) =>
     value === undefined ? true : value instanceof RegExp ? value.test(actual) : value === actual;
@@ -83,7 +53,10 @@ function matchesObject(pattern: ObjectPattern, object: DiagnosticObject): boolea
 }
 
 /** First rule whose object pattern matches; `null` means no rule claims this object. */
-export function matchProtectionRules(rules: ProtectionRuleSet, object: DiagnosticObject | string): ProtectionRule | null {
+export function matchProtectionRules(
+  rules: ProtectionRuleSet,
+  object: DiagnosticObject | string,
+): ProtectionRule | null {
   const resolved: DiagnosticObject = typeof object === 'string' ? { kind: object, id: object } : object;
   for (const rule of rules) if (matchesObject(rule.object, resolved)) return rule;
   return null;

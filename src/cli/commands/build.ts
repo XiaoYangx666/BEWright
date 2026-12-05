@@ -3,7 +3,7 @@ import { findBuilding } from '../../content/discover.js';
 import { loadBuilding } from '../../content/load.js';
 import { runBuild } from '../../content/pipeline.js';
 import { parseMcstructureFormatVersion } from '../../targets/bedrock/mcstructure.js';
-import { formatDiagnostics } from '../../authoring/diagnostics.js';
+import { formatDiagnostics } from '../../authoring/diagnostic-core.js';
 import { buildingArgs, CONTENT_OPTION, PARAM_OPTION, contentOptions } from '../args.js';
 import { EXIT, UsageError } from './check.js';
 

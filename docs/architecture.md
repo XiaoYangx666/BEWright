@@ -24,9 +24,8 @@ src/                          工具本体（可独立发布）
 │   ├── scene.ts              createScene 组合入口，共享模型、地表、保护与原子构件
 │   ├── model-checks.ts       挂在 Structure 上的构件记录与最终检查，供内容流水线自动执行
 │   ├── kit.ts                放方块动作集
-│   ├── staircase.ts          折返楼梯生成
 │   ├── traversal.ts          静态可达性/碰撞校验
-│   ├── diagnostics.ts        稳定兼容入口；diagnostic-core.ts 为统一诊断，diagnostic-adapters.ts 为旧格式转换
+│   ├── diagnostic-core.ts    统一诊断类型、汇总与校验上下文
 │   ├── surface.ts            实际表面查询：地形/水面/可站立面/地面，按 revision 失效
 │   ├── protection.ts         保护区与净空契约（有限高度净空、开放天空、允许清单）
 │   ├── rules.ts              保护区规则：方块属性 + 归属 + 权限，不止看材料
@@ -38,10 +37,10 @@ src/                          工具本体（可独立发布）
 │   ├── walkway.ts            道路计划到完整步道，构件生成回调；walkway-components.ts 记录几何与检查实际连接
 │   ├── canal.ts              水系计划到床岸与压顶，统一潭渠水柱及最终贯通检查
 │   ├── grounding.ts          台基/顺坡/架空接地及入口锚点连接，复用统一施工计划
-│   ├── waters.ts             兼容入口；water/ 分开契约、几何规划、最终模型检查与施工
-│   ├── fields.ts             兼容入口；terrain/ 分开纯地形场、配方与施工
+│   ├── water/                分开契约、几何规划、最终模型检查与施工
+│   ├── terrain/              分开纯地形场、配方与施工
 │   ├── vegetation.ts         分层植被群落：生境权重/斑块/间距/冠幅
-│   └── operators.ts          公共检查算子（保护区、支撑、路线、水段）
+│   └── operators.ts          公共检查算子（保护区与支撑）
 ├── project/                  环境与进程
 │   ├── context.ts            显式项目输出范围；CLI 保持当前工作目录默认值
 │   ├── config.ts             blockwright.config.json
@@ -142,7 +141,7 @@ ModelCheckSummary { status, executed, severity, counts, diagnostics }
 
 ## authoring 内部边界
 
-建筑继续从 `bewright` / `bewright/authoring` 使用公共 API；`blockwright` 旧包名只在 CLI 加载既有内容时作为兼容别名，原来的 `fields.ts`、`waters.ts`、`placement.ts` 导出保持兼容。内部按阶段定位实现：
+建筑继续从 `bewright` / `bewright/authoring` 使用公共 API。旧的 `fields.ts`、`waters.ts`、`diagnostics.ts`、`reachability.ts`、`roof.ts`、`staircase.ts` 兼容文件与 `blockwright` 旧包名别名已删除，公共符号从各自阶段模块导出。内部按阶段定位实现：
 
 推荐通过 `createScene` 组织新内容。`scene.ts` 只组合下表中的既有规划、施工与检查能力，不依赖内容发现、CLI、网格或世界写入。任意造型通过同一个 `BlockKit` 写入施工记录；`StructureKit` 用相同动作直接生成独立构件。材料回调只在规划时执行，提交应用已验证操作。构件返回的计划供后续几何引用，最终检查读取实际 `Structure`。
 
@@ -160,7 +159,7 @@ ModelCheckSummary { status, executed, severity, counts, diagnostics }
 | 对象归属、覆盖权限与保护区审计 | `placement/policy.ts` | `construction.ts` 与放置规划共用；不依赖地表投影或变换 |
 | 候选变换与显式空气展开 | `placement/operations.ts` | 输出写入与挖除计划，由 `placement.ts` 做地形投影与提交 |
 
-`Structure` 仍是唯一体素权威；拆分不建立新的世界容器、事务或缓存。内部实现引用具体阶段，避免经兼容入口重新加载完整施工链。`tests/engine/authoring-boundaries.test.ts` 检查这些运行时依赖方向；行为兼容还需检查最终逐格名称、状态、显式空气与写入顺序。
+`Structure` 仍是唯一体素权威；拆分不建立新的世界容器、事务或缓存。内部实现直接从各阶段模块导入，不再经过已删除的兼容入口。`tests/engine/authoring-boundaries.test.ts` 检查这些运行时依赖方向；行为兼容还需检查最终逐格名称、状态、显式空气与写入顺序。
 
 ## 运行方式（为什么先编译）
 
@@ -172,7 +171,7 @@ node dist/cli/index.js <command>
 
 编译入口避免 CLI 运行时依赖 `tsx` / esbuild 的子进程与管道。npm 安装的 `bewright` 直接使用 `dist/cli/index.js`。
 
-`dist/cli/index.js` 和实时预览 worker 启动时注册 `resolve-hooks.ts`。相对的 `.js` / `.mjs` 解析失败后改试 `.ts` / `.mts`。外置建筑找不到 `bewright` 包时，回退到启动当前 CLI 的工具包；旧 `blockwright` 导入会映射到它。
+`dist/cli/index.js` 和实时预览 worker 启动时注册 `resolve-hooks.ts`。相对的 `.js` / `.mjs` 解析失败后改试 `.ts` / `.mts`。外置建筑找不到 `bewright` 包时，回退到启动当前 CLI 的工具包。
 
 `package.json` 用条件导出把类型与运行时分流：
 

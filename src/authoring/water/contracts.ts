@@ -188,3 +188,7 @@ export type WaterPlan = Readonly<{
   diagnostics: readonly Diagnostic[];
   feasible: boolean;
 }>;
+
+export function segmentObject(plan: WaterSegmentSpec): DiagnosticObject {
+  return { kind: `water-${plan.kind}`, id: plan.id };
+}

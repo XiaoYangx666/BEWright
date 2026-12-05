@@ -252,19 +252,6 @@ export function remap(source: Field2, min: number, max: number): Field2 {
   return field(`${source.id}->[${min},${max}]`, (x, z) => min + (max - min) * source.at(x, z));
 }
 
-/** Add fields; useful for "skeleton + detail" composition. */
-export function addFields(...fields: readonly Field2[]): Field2 {
-  return field(fields.map((item) => item.id).join('+'), (x, z) => fields.reduce((sum, item) => sum + item.at(x, z), 0));
-}
-
-/** Blend two fields with a mask field in [0,1]. */
-export function blendFields(base: Field2, detail: Field2, mask: Field2): Field2 {
-  return field(`${base.id}~${detail.id}`, (x, z) => {
-    const t = Math.max(0, Math.min(1, mask.at(x, z)));
-    return base.at(x, z) * (1 - t) + detail.at(x, z) * t;
-  });
-}
-
 /** Clamp and quantize a field to whole blocks; the building decides the step. */
 export function quantize(field2: Field2, step = 1, min = -Infinity, max = Infinity): Field2 {
   if (step <= 0) throw new Error('Quantize step must be positive');
@@ -273,12 +260,6 @@ export function quantize(field2: Field2, step = 1, min = -Infinity, max = Infini
     return Math.round(value / step) * step;
   });
 }
-
-export type SurfaceMaterialRule = Readonly<{
-  id: string;
-  /** Weight for this material at a site; higher wins. */
-  weight: (site: SiteContext) => number;
-}>;
 
 export type SiteContext = Readonly<{
   x: number;
@@ -293,27 +274,6 @@ export type SiteContext = Readonly<{
   /** 0..1 exposure (sky/edge) field value. */
   exposure: number;
 }>;
-
-/**
- * Pick a surface material by weighted score. Buildings pass their own rule sets,
- * so no snow line, grass line or biome table is hard-coded in the framework.
- */
-export function selectSurfaceMaterial(
-  rules: readonly SurfaceMaterialRule[],
-  site: SiteContext,
-): SurfaceMaterialRule | null {
-  let best: SurfaceMaterialRule | null = null;
-  let bestWeight = 0;
-  for (const rule of rules) {
-    const weight = rule.weight(site);
-    if (!Number.isFinite(weight) || weight <= 0) continue;
-    if (weight > bestWeight || (weight === bestWeight && best && rule.id < best.id)) {
-      best = rule;
-      bestWeight = weight;
-    }
-  }
-  return best;
-}
 
 /** One entry in a `weightedPick` palette: any value plus its relative weight. */
 export type WeightedChoice<T> = Readonly<{ value: T; weight: number }>;
@@ -366,24 +326,6 @@ export function fieldSlope(source: Field2, x: number, z: number): number {
     Math.abs(source.at(x, z + 1) - here),
     Math.abs(source.at(x, z - 1) - here),
   );
-}
-
-/**
- * Discrete curvature: positive on convex crests, negative in concave hollows,
- * zero on a plane.
- *
- * All eight neighbours are used, because a 4-neighbour (axis-aligned) Laplacian
- * is not rotation-invariant: on a radially symmetric summit it can report a
- * crest on one axis and a hollow on the other, which would make crest-rock and
- * hollow-moss rules flicker with grid direction.
- */
-export function fieldCurvature(source: Field2, x: number, z: number): number {
-  const centre = source.at(x, z);
-  const diagonal = 1 / Math.SQRT2;
-  const neighbours =
-    (source.at(x + 1, z) + source.at(x - 1, z) + source.at(x, z + 1) + source.at(x, z - 1)) * 1 +
-    (source.at(x + 1, z + 1) + source.at(x + 1, z - 1) + source.at(x - 1, z + 1) + source.at(x - 1, z - 1)) * diagonal;
-  return centre - neighbours / (4 + 4 * diagonal);
 }
 
 /** Grid statistics for reporting "actual coverage" of a generated layer. */

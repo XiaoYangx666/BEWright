@@ -1,12 +1,12 @@
 # BEWright TODO
 
-- [ ] **P1：公共通行检查读取真实踏步交界，覆盖路线全宽。**
+- [x] **P1：公共通行检查读取真实踏步交界，覆盖路线全宽。**
   - 定位：[roads.ts](../src/authoring/roads.ts) 的 `roadPassability` 与 [traversal.ts](../src/authoring/traversal.ts)。
   - 已复现：反转正常上坡中的一格楼梯，会产生一格碰撞交界，但 `roadPassability` 返回空诊断；其高差比较读取计划 `cell.y`，没有读取朝向对应的交界高度。
   - 验收：检测反向楼梯、缺失路面、边侧净空占用及转角冲突；明确区分连续步行与允许跳跃；未知碰撞保持 `unknown`。
 
-- [ ] **P1：修复显式 AIR 被当成支撑。**
-  - 定位：[reachability.ts](../src/authoring/reachability.ts) 的 `modelIssues`、`lanternSupportErrors`。
+- [x] **P1：修复显式 AIR 被当成支撑。**
+  - 定位：[checks.ts](../src/authoring/checks.ts) 的 `modelIssues`。
   - 已复现：y=10 的悬挂灯笼，上方 y=11 显式写入 AIR，标准模型诊断仍为空；`!world.get(...)` 无法区分空气状态对象与实体支撑。
   - 验收：缺失格与显式空气均不能提供支撑；检查实际碰撞接触，覆盖落地/悬挂灯笼、错误状态和未知形状，不能仅以“存在对象”或“不是 AIR”判断。
 

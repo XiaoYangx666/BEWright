@@ -1,17 +1,11 @@
 import type { State, Structure, Vec3 } from '../core/structure.js';
 import { type RectXZ, assertRect } from './layout.js';
-import type { Lot } from './site.js';
 import { SurfaceQuery } from './surface.js';
 import { fullSupport } from './road-profile.js';
 import { collisionBoxes } from './traversal.js';
 import { structureIdentity } from './model-target.js';
-import { coordinateDiagnostic, type Diagnostic } from './diagnostics.js';
-import {
-  planConstruction,
-  commitConstruction,
-  type ConstructionRequest,
-  type ConstructionSink,
-} from './construction.js';
+import { coordinateDiagnostic, type Diagnostic } from './diagnostic-core.js';
+import { type ConstructionSink } from './construction.js';
 
 export type GroundingSpec = Readonly<{
   id: string;
@@ -56,31 +50,6 @@ export type GroundingMaterials = Readonly<{
   /** Surface of the terrace transition, independent of the building style. */
   transition?: (column: GroundingColumn) => State;
 }>;
-
-/** Derive a world footprint and floor from a transformed lot; no centre-based road connection. */
-export function groundingFromLot(lot: Lot, input: Omit<GroundingSpec, 'id' | 'footprint' | 'floorY'>): GroundingSpec {
-  const box = lot.boundsToWorld();
-  return {
-    ...input,
-    id: lot.id,
-    footprint: { x0: box.min[0], x1: box.max[0] - 1, z0: box.min[2], z1: box.max[2] - 1 },
-    floorY: lot.origin[1],
-  };
-}
-
-/** Entrance road waypoints: road enters from the anchor's transformed outward normal. */
-export function entranceApproach(lot: Lot, length: number, roadY: number): readonly Vec3[] {
-  const entry = lot.entrance();
-  if (!entry || !Number.isSafeInteger(length) || length < 1 || !Number.isSafeInteger(roadY))
-    throw new Error('Entrance requires an anchor, integer road Y and positive approach length');
-  const [dx, dz] = [
-    [1, 0],
-    [-1, 0],
-    [0, 1],
-    [0, -1],
-  ][entry.worldFacing]!;
-  return [[entry.position[0] + dx * length, roadY, entry.position[2] + dz * length], [...entry.position] as Vec3];
-}
 
 export function planGrounding(world: Structure, input: GroundingSpec): GroundingPlan {
   const spec: GroundingSpec = {
@@ -263,24 +232,4 @@ export function recordGrounding(
     );
   }
   for (const d of checkGrounding(sink, plan)) sink.report(d);
-}
-
-export function buildGrounding(
-  world: Structure,
-  plan: GroundingPlan,
-  materials: GroundingMaterials,
-  options: Pick<ConstructionRequest, 'protection' | 'rules' | 'bounds'> = {},
-) {
-  const construction = planConstruction(world, {
-    ...options,
-    id: plan.spec.id,
-    object: { kind: 'foundation', id: plan.spec.id },
-    excavationAuthorized: true,
-    build: (sink) => recordGrounding(sink, world, plan, materials),
-  });
-  return {
-    plan: construction,
-    committed: construction.feasible ? (commitConstruction(world, construction), true) : false,
-    diagnostics: construction.diagnostics,
-  };
 }

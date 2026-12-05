@@ -7,7 +7,7 @@ import { findBuilding, type ContentOptions } from './discover.js';
 import { loadBuilding, type LoadedBuilding } from './load.js';
 import { buildModel } from './model.js';
 
-export type LayoutConflictPolicy = 'overwrite' | 'keep' | 'error';
+type LayoutConflictPolicy = 'overwrite' | 'keep' | 'error';
 
 type Placement = {
   id: string;
@@ -82,15 +82,23 @@ export async function readWorldLayout(file: string) {
 }
 
 export function findLayoutBuilding(layoutPath: string, reference: string, options: ContentOptions) {
-  const source = reference.startsWith('.') || /[\\/]/.test(reference) || reference === 'blockwright.building.json'
-    ? resolve(dirname(layoutPath), reference)
-    : reference;
+  const source =
+    reference.startsWith('.') || /[\\/]/.test(reference) || reference === 'blockwright.building.json'
+      ? resolve(dirname(layoutPath), reference)
+      : reference;
   return findBuilding(source, options);
 }
 
 /** Accept repeatable and comma-separated placement ids (`--only a --only b,c`). */
 export function normalizePlacementIds(values: readonly string[] | undefined) {
-  return [...new Set((values ?? []).flatMap((value) => value.split(',')).map((value) => value.trim()).filter(Boolean))];
+  return [
+    ...new Set(
+      (values ?? [])
+        .flatMap((value) => value.split(','))
+        .map((value) => value.trim())
+        .filter(Boolean),
+    ),
+  ];
 }
 
 export async function composeWorldLayout(
@@ -141,8 +149,10 @@ export async function composeWorldLayout(
       throw new Error(`Placement "${placement.id}": ${definition.id} does not declare the ${options.edition} edition`);
     const params = resolveBuildingArgs(definition.params, placement.params);
     const model = buildModel(definition, params).world;
-    const region = (options.edition === 'bedrock' ? resolveTilePlan(definition.tiles, definition.bounds)?.placement.region : undefined)
-      ?? definition.bounds;
+    const region =
+      (options.edition === 'bedrock'
+        ? resolveTilePlan(definition.tiles, definition.bounds)?.placement.region
+        : undefined) ?? definition.bounds;
     assertBox(region);
     const spec = transform(placement.rotation);
     const rotated = transformBox(region, spec);

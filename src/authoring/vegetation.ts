@@ -1,5 +1,5 @@
 import { Structure, type State, type Vec3, type Box } from '../core/structure.js';
-import { coordinateDiagnostic, type Diagnostic, type DiagnosticObject } from './diagnostics.js';
+import { coordinateDiagnostic, type Diagnostic, type DiagnosticObject } from './diagnostic-core.js';
 import { coordinateRandom } from './layout.js';
 import { fieldSlope } from './terrain/fields.js';
 import type { FieldSource } from './terrain/fields.js';

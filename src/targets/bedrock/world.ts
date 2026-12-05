@@ -326,7 +326,7 @@ export function countMcstructureCells(bytes: Buffer) {
   return count;
 }
 
-export type DirectAnalysisSample = {
+type DirectAnalysisSample = {
   x: number;
   y: number;
   z: number;
@@ -383,7 +383,8 @@ async function placeDirectStructureInWorld(
   // Planning (palette, block count, header) happens here, before the backup and
   // the spawn; the records are produced lazily as the sidecar drains stdin.
   const payload = directStructureStream(structure, region);
-  const backupPath = options.backupDestination ?? (options.backup === false ? undefined : await backupWorld(world, options.backupDir));
+  const backupPath =
+    options.backupDestination ?? (options.backup === false ? undefined : await backupWorld(world, options.backupDir));
   const args = placementArgs(options, world, ['--direct-stdin']);
   if (options.skipEmptyChunks) args.push('--skip-empty-chunks');
   if (options.reportOverwrites) args.push('--report-overwrites');
@@ -423,10 +424,6 @@ export async function placeStructureInWorld(options: WorldPlacement): Promise<Wo
   };
 }
 
-export async function writeStructureToWorld(
-  structure: Structure,
-  region: Box,
-  options: DirectWorldPlacement,
-) {
+export async function writeStructureToWorld(structure: Structure, region: Box, options: DirectWorldPlacement) {
   return await placeDirectStructureInWorld(structure, region, options);
 }

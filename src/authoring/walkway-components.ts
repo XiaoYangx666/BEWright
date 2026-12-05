@@ -21,7 +21,7 @@ const offsets = [
   [0, 0, 1],
   [0, 0, -1],
 ] as const;
-export function neighboursOf([x, y, z]: Vec3): Vec3[] {
+function neighboursOf([x, y, z]: Vec3): Vec3[] {
   return offsets.map(([dx, dy, dz]) => [x + dx, y + dy, z + dz]);
 }
 export function recordWalkwayComponent(

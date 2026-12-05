@@ -1,6 +1,5 @@
 import type { Box, Vec3 } from '../core/structure.js';
 import type { Components } from '../core/components.js';
-import type { GeometryDiagnostic } from '../core/geometry-diagnostic.js';
 
 /**
  * 统一诊断：框架里所有"生成后发现问题"的出口都归一到这一种形状。
@@ -240,7 +239,7 @@ export class DiagnosticSink {
  * 兼容适配：把已有的三种旧诊断形状归一，保持建筑现有 check() 不需要立刻改。
  * ------------------------------------------------------------------------- */
 
-/** `standardIssues()`/`lanternSupportErrors()` 返回的中文消息 → 诊断。 */
+/** 将中文诊断消息转换为结构化诊断对象。 */
 export function fromMessage(
   message: string,
   rule = 'model.standard',
@@ -266,24 +265,6 @@ export function fromMessages(
   region?: Box,
 ): Diagnostic[] {
   return messages.map((message) => fromMessage(message, rule, object, region));
-}
-
-/** 树/植物/屋面的局部诊断结果 → 诊断。 */
-export function fromFloatingCells(
-  cells: readonly Vec3[],
-  rule: string,
-  object: DiagnosticObject | string,
-  message: (cell: Vec3, index: number) => string,
-): Diagnostic[] {
-  return cells.map((cell, index) =>
-    coordinateDiagnostic({
-      rule,
-      message: message(cell, index),
-      object,
-      severity: 'error',
-      position: [...cell] as Vec3,
-    }),
-  );
 }
 
 /** 建筑 `check()` 的返回值：旧签名返回 void，或返回诊断/消息。 */
@@ -341,7 +322,7 @@ export type ModelCheckContext = Readonly<{
    * framework maps the unified model diagnostics into this shape instead of
    * silently reporting an empty list.
    */
-  diagnostics: readonly GeometryDiagnostic[];
+  diagnostics: readonly Diagnostic[];
   /**
    * Declared model extent. Optional only for backward compatibility with
    * hand-written contexts; the CLIs always supply it.
@@ -355,16 +336,4 @@ export type ModelCheckContext = Readonly<{
   collect?(diagnostic: Diagnostic): void;
   /** Alias of `collect`. */
   report?(diagnostic: Diagnostic): void;
-}>;
-
-export type ModelCheckReport = Readonly<{
-  /** `none` means the building declares no check at all — not a pass. */
-  status: 'passed' | 'failed' | 'none' | 'not-run';
-  executed: boolean;
-  severity: Severity | null;
-  rule: string | null;
-  message: string | null;
-  counts: Readonly<Record<Severity, number>>;
-  diagnostics: readonly Diagnostic[];
-  ms: number;
 }>;

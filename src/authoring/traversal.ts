@@ -395,3 +395,65 @@ export function checkTraversal(
     routes,
   };
 }
+
+/** 该格没有实体碰撞（空气、水体、嵌草等），可以进入。 */
+export function passableCell(world: Structure, x: number, y: number, z: number): boolean {
+  const collision = collisionBoxes(world.get(x, y, z));
+  return collision.kind === 'supported' && collision.boxes.length === 0;
+}
+
+/** 该格实体碰撞的最高点（脚可以站在其上的标高）。 */
+function supportTopAt(world: Structure, x: number, y: number, z: number): number {
+  const collision = collisionBoxes(world.get(x, y, z));
+  if (collision.kind !== 'supported') return 0;
+  return collision.boxes.reduce((top, box) => Math.max(top, box[4]), 0);
+}
+
+/** 玩家能否在此格站立：脚下有 ≥0.5 的支撑，身体两格无碰撞。 */
+export function standableAt(world: Structure, x: number, y: number, z: number): boolean {
+  return supportTopAt(world, x, y - 1, z) >= 0.5 && passableCell(world, x, y, z) && passableCell(world, x, y + 1, z);
+}
+
+/**
+ * 玩家可达格集合：从出生格出发，四向移动允许 ±1 落差，
+ * 上跳一格还要求头顶再上一格无碰撞。不可站立的起点会被忽略。
+ * 返回 "x,y,z" 键集合。
+ */
+export function walkableCells(world: Structure, starts: Vec3[]): Set<string> {
+  const key = (x: number, y: number, z: number) => `${x},${y},${z}`;
+  const collision = world.palette.map((state) => collisionBoxes(state));
+  const passable = (x: number, y: number, z: number) => {
+    const entry = collision[world.getId(x, y, z)]!;
+    return entry.kind === 'supported' && entry.boxes.length === 0;
+  };
+  const supportTop = (x: number, y: number, z: number) => {
+    const entry = collision[world.getId(x, y, z)]!;
+    return entry.kind === 'supported' ? entry.boxes.reduce((top, box) => Math.max(top, box[4]), 0) : 0;
+  };
+  const standable = (x: number, y: number, z: number) =>
+    supportTop(x, y - 1, z) >= 0.5 && passable(x, y, z) && passable(x, y + 1, z);
+  const valid = starts.filter((p) => standable(...p));
+  const seen = new Set(valid.map((p) => key(...p)));
+  const queue: Vec3[] = [...valid];
+  for (let i = 0; i < queue.length; i++) {
+    const [x, y, z] = queue[i]!;
+    for (const [dx, dz] of [
+      [1, 0],
+      [-1, 0],
+      [0, 1],
+      [0, -1],
+    ] as const) {
+      for (const dy of [-1, 0, 1]) {
+        const nx = x + dx,
+          ny = y + dy,
+          nz = z + dz;
+        const k = key(nx, ny, nz);
+        if (seen.has(k) || !standable(nx, ny, nz)) continue;
+        if (dy === 1 && !passable(x, y + 2, z)) continue;
+        seen.add(k);
+        queue.push([nx, ny, nz]);
+      }
+    }
+  }
+  return seen;
+}

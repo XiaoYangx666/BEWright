@@ -1,7 +1,8 @@
 import { structureIdentity } from './model-target.js';
+import { growBox } from './placement/cells.js';
 export { structureIdentity } from './model-target.js';
 import { AIR, Structure, assertBox, type Box, type State, type Vec3 } from '../core/structure.js';
-import { coordinateDiagnostic, mergeDiagnostics, type Diagnostic, type DiagnosticObject } from './diagnostics.js';
+import { coordinateDiagnostic, mergeDiagnostics, type Diagnostic, type DiagnosticObject } from './diagnostic-core.js';
 import { resolveMaterial, type AuthoringMaterial } from './kit.js';
 import { auditOperationCells, PLACEMENT_RULES } from './placement/policy.js';
 import { protectionDiagnostics, type ProtectionRegistry, type ProtectionViolation } from './protection.js';
@@ -164,17 +165,6 @@ export type ConstructionSink = Readonly<{
 
 function emptyBox(): Box {
   return { min: [0, 0, 0], max: [0, 0, 0] };
-}
-
-function growBox(box: Box, position: Vec3): Box {
-  return {
-    min: [Math.min(box.min[0], position[0]), Math.min(box.min[1], position[1]), Math.min(box.min[2], position[2])],
-    max: [
-      Math.max(box.max[0], position[0] + 1),
-      Math.max(box.max[1], position[1] + 1),
-      Math.max(box.max[2], position[2] + 1),
-    ],
-  };
 }
 
 function sameState(a: State, b: State): boolean {

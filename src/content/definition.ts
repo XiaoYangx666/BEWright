@@ -1,6 +1,6 @@
 import { assertBox, Structure, type Box, type Vec3 } from '../core/structure.js';
 import type { Components } from '../core/components.js';
-import type { BuildingCheckResult, ModelCheckContext } from '../authoring/diagnostics.js';
+import type { BuildingCheckResult, ModelCheckContext } from '../authoring/diagnostic-core.js';
 import type { PreviewModel } from '../mesh/bedrock-textures.js';
 
 /** A building module returns a raw Structure or a layered Components model. */
@@ -77,12 +77,6 @@ export type BuildingTilePlacementPlan = Readonly<{
 }>;
 
 export type BuildingTilePlan = Readonly<{
-  /** Legacy: shard edge length, applied to every stage. */
-  size?: number;
-  /** Legacy: shard/placement region. */
-  region?: Box;
-  /** Legacy: export origin. */
-  origin?: Vec3;
   /** Export shards (structure files). */
   export?: BuildingTileExportPlan;
   /** World placement region, coordinate mapping and batch size. */
@@ -104,17 +98,16 @@ export type ResolvedTilePlan = Readonly<{
  */
 export function resolveTilePlan(plan: BuildingTilePlan | false | undefined, bounds: Box): ResolvedTilePlan | null {
   if (!plan) return null;
-  const legacySize = plan.size;
-  const exportShard = plan.export?.shard ?? legacySize;
-  const region = plan.export?.region ?? plan.region ?? bounds;
+  const exportShard = plan.export?.shard;
+  const region = plan.export?.region ?? bounds;
   if (!Number.isSafeInteger(exportShard) || (exportShard as number) < 1)
     throw new Error('Tile plan needs a positive integer shard size');
   return {
     export: { shard: exportShard as number, region },
     placement: {
       region: plan.placement?.region ?? region,
-      origin: plan.placement?.origin ?? plan.origin ?? region.min,
-      batchSize: plan.placement?.batchSize ?? (legacySize && Number.isSafeInteger(legacySize) ? legacySize : null),
+      origin: plan.placement?.origin ?? region.min,
+      batchSize: plan.placement?.batchSize ?? null,
     },
   };
 }
@@ -175,14 +168,10 @@ export function defineBuilding(definition: BuildingDefinition): BuildingDefiniti
     if (names.has(view.name)) throw new Error(`Duplicate view name in ${definition.id}: ${view.name}`);
     names.add(view.name);
   }
-  if (definition.tiles) {
-    const size = definition.tiles.size ?? definition.tiles.export?.shard;
-    if (size !== undefined && (!Number.isSafeInteger(size) || size < 1))
+  if (definition.tiles && definition.tiles.export) {
+    const size = definition.tiles.export.shard;
+    if (!Number.isSafeInteger(size) || size < 1)
       throw new Error(`Tile size must be a positive integer in ${definition.id}`);
-    if (definition.tiles.export && definition.tiles.size && definition.tiles.export.shard !== definition.tiles.size)
-      throw new Error(
-        `Building ${definition.id} declares both tiles.size (${definition.tiles.size}) and tiles.export.shard (${definition.tiles.export.shard}); keep only one`,
-      );
   }
   for (const [name, param] of Object.entries(definition.params ?? {})) {
     if (!PARAM_PATTERN.test(name)) throw new Error(`Parameter name must be an identifier: ${name}`);

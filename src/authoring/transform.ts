@@ -1,5 +1,5 @@
 import type { Box, State, Vec3 } from '../core/structure.js';
-import { diagnosticObject, type Diagnostic, type DiagnosticObject } from './diagnostics.js';
+import { diagnosticObject, type Diagnostic, type DiagnosticObject } from './diagnostic-core.js';
 
 /**
  * 水平变换：90° 旋转与镜像。
@@ -28,7 +28,7 @@ export type BlockTransform = Readonly<{
 export const IDENTITY_TRANSFORM: BlockTransform = Object.freeze({ rotation: 0, mirror: 'none' });
 
 function rotationTurns(rotation: Rotation): number {
-  return ((rotation / 90) % 4 + 4) % 4;
+  return (((rotation / 90) % 4) + 4) % 4;
 }
 
 export function transform(rotation: Rotation = 0, mirror: Mirror = 'none'): BlockTransform {
@@ -108,8 +108,7 @@ export function transformBox(box: Box, spec: BlockTransform, anchor: Vec3 = [0, 
  */
 export function inverseTransform(spec: BlockTransform): BlockTransform {
   const turns = rotationTurns(spec.rotation);
-  const mirror: Mirror =
-    spec.mirror === 'none' || turns % 2 === 0 ? spec.mirror : spec.mirror === 'x' ? 'z' : 'x';
+  const mirror: Mirror = spec.mirror === 'none' || turns % 2 === 0 ? spec.mirror : spec.mirror === 'x' ? 'z' : 'x';
   return transform(((360 - spec.rotation) % 360) as Rotation, mirror);
 }
 
@@ -191,7 +190,10 @@ export type DirectionalStateResult = Readonly<{
  * a key in this list that we cannot map becomes `untransformed` and blocks the
  * placement instead of silently keeping the old facing.
  */
-const DIRECTION_KEYS = new Map<string, (value: string | number | boolean, spec: BlockTransform) => string | number | boolean | null>([
+const DIRECTION_KEYS = new Map<
+  string,
+  (value: string | number | boolean, spec: BlockTransform) => string | number | boolean | null
+>([
   ['weirdo_direction', (value, spec) => (typeof value === 'number' ? transformDirection(value, spec) : null)],
   [
     'facing_direction',
@@ -199,7 +201,16 @@ const DIRECTION_KEYS = new Map<string, (value: string | number | boolean, spec: 
       if (typeof value !== 'number') return null;
       // Bedrock `facing_direction`: 0=down 1=up, horizontals 2..5 as ±Z/±X.
       if (value === 0 || value === 1) return value;
-      const vector = value === 2 ? ([0, -1] as const) : value === 3 ? ([0, 1] as const) : value === 4 ? ([-1, 0] as const) : value === 5 ? ([1, 0] as const) : null;
+      const vector =
+        value === 2
+          ? ([0, -1] as const)
+          : value === 3
+            ? ([0, 1] as const)
+            : value === 4
+              ? ([-1, 0] as const)
+              : value === 5
+                ? ([1, 0] as const)
+                : null;
       if (!vector) return null;
       const [x, z] = mirrorPoint(rotatePoint(vector, rotationTurns(spec.rotation)), spec.mirror);
       if (x === 0 && z === -1) return 2;

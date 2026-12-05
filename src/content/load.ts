@@ -40,9 +40,3 @@ export async function loadBuilding(discovered: DiscoveredBuilding): Promise<Load
     );
   return Object.freeze({ discovered, definition });
 }
-
-export async function loadBuildings(buildings: readonly DiscoveredBuilding[]): Promise<LoadedBuilding[]> {
-  const loaded: LoadedBuilding[] = [];
-  for (const building of buildings) loaded.push(await loadBuilding(building));
-  return loaded;
-}

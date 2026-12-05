@@ -14,9 +14,6 @@ export function registerContentResolution() {
   registerHooks({
     resolve(specifier, context, nextResolve) {
       const toolImport = toolPackageImport(specifier);
-      // Existing content uses the old name, which now identifies a different npm package.
-      if (toolImport && toolImport !== specifier)
-        return nextResolve(toolImport, { ...context, parentURL: import.meta.url });
       try {
         return nextResolve(specifier, context);
       } catch (error) {

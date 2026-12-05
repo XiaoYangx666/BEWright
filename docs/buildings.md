@@ -77,7 +77,7 @@ export default defineBuilding({
 
 一次命令、固定参数内，相同的 `build` 函数会被复用；视图的状态准备在分离快照上执行。生成函数应创建自己的模型；检查函数只检查，不修改模型。
 
-建筑统一从 `bewright` 或其公开子路径导入 API。独立项目可安装工具包以获得类型声明，也可让 `bewright` 直接加载外部目录。`blockwright` 旧包名只在 CLI 加载既有内容时作为兼容别名解析。没有 `package.json` 的建筑目录推荐用 `.mts` 或 `.mjs` 声明 ESM；`bewright init <id>` 会创建最小示例。
+建筑统一从 `bewright` 或其公开子路径导入 API。独立项目可安装工具包以获得类型声明，也可让 `bewright` 直接加载外部目录。没有 `package.json` 的建筑目录推荐用 `.mts` 或 `.mjs` 声明 ESM；`bewright init <id>` 会创建最小示例。
 
 ### `BuildingDefinition` 字段
 

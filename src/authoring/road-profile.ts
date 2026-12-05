@@ -1,6 +1,6 @@
 import { type Box, type Structure, type Vec3 } from '../core/structure.js';
 import { SurfaceQuery } from './surface.js';
-import { coordinateDiagnostic, type Diagnostic } from './diagnostics.js';
+import { coordinateDiagnostic, type Diagnostic } from './diagnostic-core.js';
 import { structureIdentity } from './model-target.js';
 import { collisionBoxes } from './traversal.js';
 import {

@@ -3,7 +3,7 @@ import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { requireSidecar, runSidecar } from '../../project/sidecar.js';
 
-export type PreservationInfo = {
+type PreservationInfo = {
   levelDatSha256: string;
   levelDatBytes: number;
   /** Player record keys (`player_<xuid>` / `~local_player`), or null when the sidecar predates `--players`. */
@@ -32,7 +32,7 @@ export async function preservationInfo(world: string): Promise<PreservationInfo>
   return { levelDatSha256: sha256, levelDatBytes: levelDat.length, players };
 }
 
-export type PreservationReport = {
+type PreservationReport = {
   levelDatUnchanged: boolean;
   levelDat: { before: string; after: string; bytes: number };
   players: { before: string[] | null; after: string[] | null; preserved: boolean | null };

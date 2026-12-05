@@ -13,11 +13,10 @@ import {
   type BuildingCheckResult,
   type Diagnostic,
   type Severity,
-} from '../authoring/diagnostics.js';
-import { toLegacyMeshDiagnostics } from '../authoring/diagnostic-adapters.js';
+} from '../authoring/diagnostic-core.js';
 import { ProtectionRegistry } from '../authoring/protection.js';
 import { SurfaceQuery } from '../authoring/surface.js';
-import { modelIssues } from '../authoring/reachability.js';
+import { modelIssues } from '../authoring/checks.js';
 import { authoredProtection, hasAuthoringChecks, checkAuthoredModel } from '../authoring/model-checks.js';
 import { resolveBuildingArgs, type BuildingArgs, type BuildingDefinition, type BuildingModel } from './definition.js';
 import type { LoadedBuilding } from './load.js';
@@ -75,7 +74,7 @@ const UNKNOWN_HINTS = [/collision shape not supported/, /unknown/i, /无法判�
  * could not decide (unsupported collision geometry, unknown block state) — the
  * distinction matters because "could not determine" must not read as "failed".
  */
-export function severityFromError(error: unknown): Severity {
+function severityFromError(error: unknown): Severity {
   const message = error instanceof Error ? error.message : String(error);
   return UNKNOWN_HINTS.some((pattern) => pattern.test(message)) ? 'unknown' : 'error';
 }
@@ -93,11 +92,11 @@ export function modelDiagnostics(
   });
 }
 
-export function createProtection(_world: import('../core/structure.js').Structure, bounds: Box) {
+function createProtection(_world: import('../core/structure.js').Structure, bounds: Box) {
   return new ProtectionRegistry(bounds, {});
 }
 
-export function createSurfaces(world: import('../core/structure.js').Structure) {
+function createSurfaces(world: import('../core/structure.js').Structure) {
   return new SurfaceQuery(world);
 }
 
@@ -184,7 +183,7 @@ export async function runModelCheck(
           model: generated.components,
           args: generated.args,
           inspect: generated.inspect,
-          diagnostics: toLegacyMeshDiagnostics(generated.diagnostics),
+          diagnostics: generated.diagnostics,
           bounds: generated.bounds,
           surfaces: generated.surfaces,
           protection: generated.protection,

@@ -8,9 +8,9 @@ import type { Box, Vec3 } from '../../core/structure.js';
 import type { DiagnosticMarker } from '../../preview/diagnostics.js';
 import type { TextureBatch } from '../../mesh/bedrock-textures.js';
 
-export type RenderLegendEntry = Readonly<{ name: string; color: string }>;
+type RenderLegendEntry = Readonly<{ name: string; color: string }>;
 
-export type RenderLighting = Readonly<{ ambient?: number; exposure?: number; curve?: number; day?: number }>;
+type RenderLighting = Readonly<{ ambient?: number; exposure?: number; curve?: number; day?: number }>;
 
 /** Scene metadata consumed by the browser-side renderer. */
 export type RenderScene = Readonly<{
@@ -30,7 +30,7 @@ export type RenderScene = Readonly<{
   textures?: readonly TextureBatch[];
 }>;
 
-export type RenderOptions = Readonly<{
+type RenderOptions = Readonly<{
   scenes: Readonly<Record<string, RenderScene>>;
   /** Output directory for PNGs; relative paths resolve against the project root. */
   outDir: string;
@@ -53,7 +53,7 @@ export type RenderOptions = Readonly<{
   browserChannel?: string;
 }>;
 
-export type RenderResult = Readonly<{
+type RenderResult = Readonly<{
   name: string;
   view: string;
   screenshot: string;
@@ -148,8 +148,7 @@ export async function renderScenes(options: RenderOptions): Promise<RenderResult
       }
       const file = resolve(root, '.' + pathname);
       const allowed =
-        file.startsWith(root + sep) &&
-        (pathname.startsWith('/cache/') || pathname.startsWith('/artifacts/'));
+        file.startsWith(root + sep) && (pathname.startsWith('/cache/') || pathname.startsWith('/artifacts/'));
       if (!allowed) {
         res.writeHead(403).end();
         return;

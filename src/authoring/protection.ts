@@ -1,5 +1,5 @@
 import { contains, type Box, type State, type Structure, type Vec3 } from '../core/structure.js';
-import { diagnosticObject, type Diagnostic, type DiagnosticObject } from './diagnostics.js';
+import { diagnosticObject, type Diagnostic, type DiagnosticObject } from './diagnostic-core.js';
 import { formatRulePattern, matchProtectionRules, type ProtectionRule, type ProtectionRuleSet } from './rules.js';
 
 /**
@@ -159,7 +159,8 @@ export class ProtectionRegistry {
   static clearanceTop(zone: ProtectionZone): number {
     const air = ProtectionRegistry.clearanceRegion(zone)!;
     const declared =
-      zone.clearance?.maxY ?? (zone.clearance?.minHeight !== undefined ? air.min[1] + zone.clearance.minHeight - 1 : air.max[1] - 1);
+      zone.clearance?.maxY ??
+      (zone.clearance?.minHeight !== undefined ? air.min[1] + zone.clearance.minHeight - 1 : air.max[1] - 1);
     return Math.min(declared, air.max[1] - 1);
   }
 
@@ -216,7 +217,13 @@ export class ProtectionRegistry {
    * unless the allow-list names it. `blocked-sky` wins over the rest, because a
    * block that shades an open-sky zone is the more specific finding.
    */
-  private verdict(zone: ProtectionZone, block: State | null, x: number, y: number, z: number): ProtectionViolationReason | null {
+  private verdict(
+    zone: ProtectionZone,
+    block: State | null,
+    x: number,
+    y: number,
+    z: number,
+  ): ProtectionViolationReason | null {
     if (!block || block.name === 'minecraft:air') return null;
     const skyCeiling = zone.skyCeiling ?? Number.POSITIVE_INFINITY;
     if (zone.openSky && y >= ProtectionRegistry.skyFrom(zone) && y <= skyCeiling) return 'blocked-sky';
@@ -231,13 +238,18 @@ export class ProtectionRegistry {
    * 对**已提交**的模型重新检查全部契约。检查基于最终几何，不依赖生成时的乐观判断，
    * 所以合法桥梁、悬挑、树枝、瀑布只要落在契约允许的范围内就不会被误报。
    */
-  audit(world: Structure, options: Readonly<{ skyLimit?: (zone: ProtectionZone) => number; cellOwner?: (position: Vec3) => string | undefined }> = {}): ProtectionViolation[] {
+  audit(
+    world: Structure,
+    options: Readonly<{
+      skyLimit?: (zone: ProtectionZone) => number;
+      cellOwner?: (position: Vec3) => string | undefined;
+    }> = {},
+  ): ProtectionViolation[] {
     const violations: ProtectionViolation[] = [];
     const occupied = (block: State | null) => !!block && block.name !== 'minecraft:air';
     for (const zone of this.list()) {
       const declaredCeiling = options.skyLimit?.(zone) ?? zone.skyCeiling;
-      const effective: ProtectionZone =
-        declaredCeiling === undefined ? zone : { ...zone, skyCeiling: declaredCeiling };
+      const effective: ProtectionZone = declaredCeiling === undefined ? zone : { ...zone, skyCeiling: declaredCeiling };
       // In-region blocks: headroom, allow-list and shading are all decided by the
       // same `verdict()` the proposal path uses, so the two can never disagree.
       for (let x = zone.region.min[0]; x < zone.region.max[0]; x++)
@@ -317,7 +329,9 @@ export function protectionDiagnostics(
   return violations.slice(0, options.limit ?? 200).map((violation) => ({
     rule: violation.reason === 'blocked-sky' ? 'protection.open-sky' : rule,
     severity: 'error',
-    object: diagnosticObject(options.object ?? { kind: violation.zone.kind, id: violation.zone.id, owner: violation.zone.owner }),
+    object: diagnosticObject(
+      options.object ?? { kind: violation.zone.kind, id: violation.zone.id, owner: violation.zone.owner },
+    ),
     target: { kind: 'cell', position: [...violation.cell] as Vec3 },
     message:
       violation.reason === 'blocked-sky'

@@ -9,7 +9,7 @@ import { assertPoint, voxelPath } from './layout.js';
  * 非法组合由 `minecraftBlock` 直接报错。材料默认值由构造参数注入，
  * 框架不绑定任何建筑的调色板；建筑可以继承本类补充自己的组合件。
  */
-export type Dir = 0 | 1 | 2 | 3; // 0=+X 1=-X 2=+Z 3=-Z，与 authoring/staircase.ts 的方向一致。
+export type Dir = 0 | 1 | 2 | 3; // 0=+X 1=-X 2=+Z 3=-Z。
 export type AuthoringMaterial = string | State;
 /** A fixed material or a rule receiving the component's own geometric context. */
 export type MaterialSource<A extends unknown[] = []> = AuthoringMaterial | ((...args: A) => AuthoringMaterial);

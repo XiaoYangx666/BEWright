@@ -2,7 +2,7 @@ import { Structure } from '../../core/structure.js';
 import { Components } from '../../core/components.js';
 import { minecraftBlock } from '../../blocks/registry.js';
 
-export const blockSamples = [
+const blockSamples = [
   'dirt',
   'grass_block',
   'oak_log',

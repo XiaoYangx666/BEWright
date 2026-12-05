@@ -1,6 +1,13 @@
 import { contains, type Box, type Vec3 } from '../core/structure.js';
-import type { DiagnosticObject } from './diagnostics.js';
-import { IDENTITY_TRANSFORM, inverseTransformPosition, transformDirection, transformPosition, type BlockTransform, type FacingIndex } from './transform.js';
+import type { DiagnosticObject } from './diagnostic-core.js';
+import {
+  IDENTITY_TRANSFORM,
+  inverseTransformPosition,
+  transformDirection,
+  transformPosition,
+  type BlockTransform,
+  type FacingIndex,
+} from './transform.js';
 
 /**
  * 场地 / 地块 / 锚点：让建筑用**局部坐标**表达自己，由场地负责换算。
@@ -97,7 +104,9 @@ function createLot(input: LotInput): Lot {
       }
     return { min, max };
   };
-  const anchors = Object.freeze((input.anchors ?? []).map((anchor) => Object.freeze({ ...anchor, local: [...anchor.local] as Vec3 })));
+  const anchors = Object.freeze(
+    (input.anchors ?? []).map((anchor) => Object.freeze({ ...anchor, local: [...anchor.local] as Vec3 })),
+  );
   const lot: Lot = {
     id: input.id,
     kind,

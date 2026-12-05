@@ -7,7 +7,13 @@ import { sceneMesher } from '../../mesh/scene.js';
 import { chunkOrigin, meshFingerprint, packMeshData } from '../../mesh/cache.js';
 import { LightField } from '../../mesh/light.js';
 import { materialDefinition, PLACEHOLDER_COLOR, previewStyles } from '../../blocks/materials.js';
-import { BedrockTextures, TexturedMesh, type PreviewModel, type TextureSettings, type TextureBatch } from '../../mesh/bedrock-textures.js';
+import {
+  BedrockTextures,
+  TexturedMesh,
+  type PreviewModel,
+  type TextureSettings,
+  type TextureBatch,
+} from '../../mesh/bedrock-textures.js';
 import { customBehaviorPacks } from '../../blocks/bedrock-pack.js';
 import { modelSession } from '../../content/model.js';
 import { atomicWrite } from '../../project/paths.js';
@@ -59,7 +65,7 @@ export type PreviewJob = Readonly<{
   previewModels?: readonly PreviewModel[];
 }>;
 
-export type PreviewRun = Readonly<{
+type PreviewRun = Readonly<{
   name: string;
   camera: string;
   image: string | null;
@@ -215,8 +221,12 @@ export async function preparePreviewJob(
       chunks.set(prefix, packMeshData(data, chunkOrigin(key)));
     }
     meshed = {
-      chunkFiles, chunks, quads, diagnostics: meshDiagnostics(meshes.values()),
-      textures: textured?.batches(), chunkCount: textured ? meshes.size : chunkFiles.length,
+      chunkFiles,
+      chunks,
+      quads,
+      diagnostics: meshDiagnostics(meshes.values()),
+      textures: textured?.batches(),
+      chunkCount: textured ? meshes.size : chunkFiles.length,
     };
     shared.meshes.set(fingerprint, meshed);
   }
@@ -281,7 +291,9 @@ export async function preparePreviewJob(
       image: null,
       occupied: summary.occupied,
       quads: quads + modelQuads,
-      ...(meshed.textures ? { texturedQuads: (scene.textures ?? []).reduce((sum, batch) => sum + batch.positions.length / 18, 0) } : {}),
+      ...(meshed.textures
+        ? { texturedQuads: (scene.textures ?? []).reduce((sum, batch) => sum + batch.positions.length / 18, 0) }
+        : {}),
       chunks: meshed.chunkCount,
       placeholderCells: diagnostics.reduce((total, item) => total + item.count, 0),
       lightMs,
