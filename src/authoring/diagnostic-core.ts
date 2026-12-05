@@ -123,9 +123,36 @@ export function formatDiagnostic(diagnostic: Diagnostic): string {
   return `${diagnostic.rule} ${diagnostic.severity} ${objectLabel}${where} — ${diagnostic.message}`;
 }
 
-export function formatDiagnostics(diagnostics: readonly Diagnostic[], limit = 20): string[] {
-  const lines = diagnostics.slice(0, limit).map(formatDiagnostic);
-  if (diagnostics.length > limit) lines.push(`… 另有 ${diagnostics.length - limit} 条`);
+function diagnosticGroupKey(diagnostic: Diagnostic): string {
+  const normalizedMessage = diagnostic.message.replace(/-?\d+,-?\d+,-?\d+/g, '<pos>');
+  return `${diagnostic.rule}|${diagnostic.severity}|${diagnostic.object.kind}|${diagnostic.object.id}|${normalizedMessage}`;
+}
+
+export function formatDiagnostics(diagnostics: readonly Diagnostic[], limit = 20, maxPerGroup = 3): string[] {
+  if (diagnostics.length <= limit) return diagnostics.map(formatDiagnostic);
+  const groups = new Map<string, Diagnostic[]>();
+  for (const item of diagnostics) {
+    const key = diagnosticGroupKey(item);
+    const list = groups.get(key);
+    if (list) list.push(item);
+    else groups.set(key, [item]);
+  }
+  const lines: string[] = [];
+  let shown = 0;
+  for (const items of groups.values()) {
+    if (lines.length >= limit) break;
+    const take = Math.min(items.length, maxPerGroup, limit - lines.length);
+    for (let i = 0; i < take; i++) {
+      lines.push(formatDiagnostic(items[i]));
+      shown++;
+    }
+    if (items.length > take && lines.length < limit) {
+      lines.push(`  … 同类诊断共 ${items.length} 条（已省略 ${items.length - take} 条）`);
+      shown += items.length - take;
+    }
+  }
+  const remaining = diagnostics.length - shown;
+  if (remaining > 0) lines.push(`… 另有 ${remaining} 条`);
   return lines;
 }
 

@@ -262,10 +262,6 @@ export function transformState(state: State, spec: BlockTransform): DirectionalS
 }
 
 /** True when the transform is the identity (no coordinate or state change). */
-export function isIdentity(spec: BlockTransform): boolean {
-  return spec.rotation === 0 && spec.mirror === 'none';
-}
-
 /** Describe a transform for messages and reports. */
 export function describeTransform(spec: BlockTransform): string {
   const mirror = spec.mirror === 'none' ? '' : ` mirror:${spec.mirror}`;

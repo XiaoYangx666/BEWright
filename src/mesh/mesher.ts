@@ -72,14 +72,14 @@ function paletteMeshProfile(world: Structure, overrides: Readonly<Record<string,
     color: world.palette.map((s) => {
       if (s) validateVisual(s);
       const hex = s ? (style[kind(s)] ?? materialDefinition(kind(s))?.color) : undefined;
-      if (s && !hex) throw new Error(`No POC visual model: ${s.name}`);
+      if (s && !hex) throw new Error(`No preview color: ${s.name}`);
       return [0, 2, 4].map((i) => {
         const srgb = parseInt((hex ?? '#ffffff').slice(1 + i, 3 + i), 16) / 255;
         return srgb <= 0.04045 ? srgb / 12.92 : ((srgb + 0.055) / 1.055) ** 2.4;
       });
     }),
     staticGeometry: world.palette.map((s, id) =>
-      s && geometryKind[id] !== 'stairs' && geometryKind[id] !== 'fence'
+      s && geometryKind[id] !== 'stairs' && geometryKind[id] !== 'fence' && geometryKind[id] !== 'pane'
         ? visualGeometry(s, () => null)
         : null),
   };

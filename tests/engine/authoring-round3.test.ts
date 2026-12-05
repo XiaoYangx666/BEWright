@@ -160,7 +160,7 @@ test('half-grid gable reproduces the alternating cladding and matches the intege
     });
   const spec = { x0: 0, x1: 6, z0: 0, z1: 8, eaveY: 4, solidFromY: 4, ridgeAxis: 'x' as const };
   const int = new StructureKit();
-  const intPlan = gableRoof(int, { ...spec, profile: (d) => Math.floor(d / 2) }, recipe(false));
+  gableRoof(int, { ...spec, profile: (d) => Math.floor(d / 2) }, recipe(false));
   const half = new StructureKit();
   const halfPlan = gableRoof(half, { ...spec, halfGrid: true, profile: (d) => d * 0.5 }, recipe(true));
   assert.deepEqual(cellMap(half), cellMap(int));

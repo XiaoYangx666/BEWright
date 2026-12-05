@@ -1,10 +1,5 @@
 # BEWright TODO
 
-- [ ] **P1：统一公共道路的楼梯高侧规则。**
-  - 定位：[roads.ts](../src/authoring/roads.ts) 的 `recordRoadPaving`、`stairDirectionFor`，以及 [road-profile.ts](../src/authoring/road-profile.ts)。
-  - 已复现：`planRoad → paveRoad` 按 `cell.rise !== 0` 选台阶，下坡会选中低侧格；较新的 `planRoadProfile` 使用高侧格规则，两条公共路径行为分叉。
-  - 验收：三宽路从 `[0,16,0]` 到 `[18,10,0]` 当前有 6 处一格踏步交界；修复后应形成连续半格踏步。补齐四向升降、平段、平台和转角回归，两条公共路径采用一致规则。
-
 - [ ] **P1：公共通行检查读取真实踏步交界，覆盖路线全宽。**
   - 定位：[roads.ts](../src/authoring/roads.ts) 的 `roadPassability` 与 [traversal.ts](../src/authoring/traversal.ts)。
   - 已复现：反转正常上坡中的一格楼梯，会产生一格碰撞交界，但 `roadPassability` 返回空诊断；其高差比较读取计划 `cell.y`，没有读取朝向对应的交界高度。

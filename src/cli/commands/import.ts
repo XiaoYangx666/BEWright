@@ -7,7 +7,7 @@ import { createBedrockWorld, defaultMinecraftWorldsDir, minecraftRunning } from 
 import { placeStructureInWorld, validateDirectStructure, validateWorldDirectory, writeStructureToWorld } from '../../targets/bedrock/world.js';
 import { exportJavaWorld } from '../../targets/java/world.js';
 import { buildModel, prepareModel } from '../../content/model.js';
-import { PROJECT_ROOT, WORLD_ROOT, atomicWrite, validateWorldFolderName, within } from '../../project/paths.js';
+import { WORLD_ROOT, atomicWrite, validateWorldFolderName, within } from '../../project/paths.js';
 import { defaultJavaWorldsDir } from '../../project/config.js';
 import { requireSidecar } from '../../project/sidecar.js';
 import { resolveTilePlan } from '../../content/definition.js';

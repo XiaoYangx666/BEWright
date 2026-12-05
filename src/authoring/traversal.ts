@@ -64,6 +64,60 @@ export function collisionBoxes(state: State | null): CollisionSupport {
     return { kind: 'supported', boxes: [half === 'top' ? [0, 0.5, 0, 1, 1, 1] : [0, 0, 0, 1, 0.5, 1]] };
   }
   if (name.endsWith('_fence')) return { kind: 'supported', boxes: [[0, 0, 0, 1, 1.5, 1]] };
+  if (name === 'glass_pane' || name.endsWith('_stained_glass_pane')) {
+    return { kind: 'supported', boxes: [[0.4375, 0, 0.4375, 0.5625, 1, 0.5625]] };
+  }
+  if (name.endsWith('_door')) {
+    const dir = String(state.states['minecraft:cardinal_direction']);
+    const open = state.states.open_bit;
+    const hinge = state.states.door_hinge_bit;
+    const upper = state.states.upper_block_bit;
+    if (
+      !['north', 'south', 'east', 'west'].includes(dir) ||
+      typeof open !== 'boolean' ||
+      typeof hinge !== 'boolean' ||
+      typeof upper !== 'boolean'
+    ) {
+      return { kind: 'unknown', reason: 'unsupported door state' };
+    }
+    const T = 0.1875;
+    const axis: 0 | 2 = open
+      ? dir === 'north' || dir === 'south'
+        ? 0
+        : 2
+      : dir === 'north' || dir === 'south'
+        ? 2
+        : 0;
+    const side = open ? (hinge ? 1 : 0) : dir === 'north' || dir === 'west' ? 0 : 1;
+    const slab: Aabb =
+      axis === 2
+        ? [0, 0, side === 0 ? 0 : 1 - T, 1, 1, side === 0 ? T : 1]
+        : [side === 0 ? 0 : 1 - T, 0, 0, side === 0 ? T : 1, 1, 1];
+    return { kind: 'supported', boxes: [slab] };
+  }
+  if (name.endsWith('_trapdoor')) {
+    const d = Number(state.states.direction);
+    const open = state.states.open_bit;
+    const upsideDown = state.states.upside_down_bit;
+    if (![0, 1, 2, 3].includes(d) || typeof open !== 'boolean' || typeof upsideDown !== 'boolean') {
+      return { kind: 'unknown', reason: 'unsupported trapdoor state' };
+    }
+    if (open) {
+      return {
+        kind: 'supported',
+        boxes: [
+          d === 0
+            ? [0, 0, 0.8125, 1, 1, 1]
+            : d === 1
+              ? [0, 0, 0, 1, 1, 0.1875]
+              : d === 2
+                ? [0.8125, 0, 0, 1, 1, 1]
+                : [0, 0, 0, 0.1875, 1, 1],
+        ],
+      };
+    }
+    return { kind: 'supported', boxes: [upsideDown ? [0, 0.8125, 0, 1, 1, 1] : [0, 0, 0, 1, 0.1875, 1]] };
+  }
   if (name.endsWith('_wall')) {
     const boxes: Aabb[] = [];
     if (state.states.wall_post_bit === true) boxes.push([0.25, 0, 0.25, 0.75, 1.5, 0.75]);

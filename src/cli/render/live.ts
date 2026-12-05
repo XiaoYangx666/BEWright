@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { resolve } from 'node:path';
 import { IncrementalPreview, type PreviewSnapshot } from '../../preview/incremental.js';
 import { livePage } from './live-page.js';
+import { launchHeadlessBrowser } from './browser.js';
 import type { Browser, Page } from 'playwright';
 import type { SnapshotRequest } from './prepare.js';
 
@@ -57,12 +58,7 @@ export async function startLivePreview(options: {
       pagePromise = (async () => {
         const address = server.address();
         const port = typeof address === 'object' && address ? address.port : options.port;
-        const { chromium } = await import('playwright');
-        browser = await chromium.launch({
-          channel: process.env.BROWSER_CHANNEL ?? 'chrome',
-          headless: true,
-          args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'],
-        });
+        browser = await launchHeadlessBrowser();
         const page = await browser.newPage({ viewport: { width: 1280, height: 960 } });
         await page.goto(`http://127.0.0.1:${port}/`);
         await page.waitForFunction(

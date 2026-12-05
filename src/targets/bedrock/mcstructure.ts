@@ -34,7 +34,7 @@ export type McstructureExportOptions = Readonly<{
   formatVersion?: McstructureFormatVersion;
 }>;
 
-/** Small-file correctness POC. Dense intermediate arrays are NOT the production streaming exporter. */
+/** Single-buffer exporter. Dense intermediate arrays; larger regions must be split into tiles. */
 export function exportMcstructure(world: Structure, region: Box, options: McstructureExportOptions = {}): Buffer {
   assertBox(region);
   const formatVersion = options.formatVersion ?? DEFAULT_MCSTRUCTURE_FORMAT_VERSION;
@@ -42,7 +42,7 @@ export function exportMcstructure(world: Structure, region: Box, options: Mcstru
     throw new Error(`Unsupported structure format version: ${formatVersion}`);
   const size = region.max.map((v, i) => v - region.min[i]);
   const volume = size.reduce((a, b) => a * b, 1);
-  if (volume > 2_000_000) throw new Error('POC export volume budget exceeded; tile or stream export');
+  if (volume > 2_000_000) throw new Error('Structure volume exceeds the single-file export budget; write it as tiles');
   const used = new Set<number>();
   world.forEach((_x, _y, _z, id) => used.add(id), region);
   const ids = [...used].sort((a, b) => a - b),

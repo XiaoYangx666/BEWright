@@ -51,7 +51,14 @@ import {
   type RoadProfileSpec,
   type RoadProfileMaterials,
 } from './road-profile.js';
-import { voxelPath } from './layout.js';
+import { assertRect, voxelPath, type RectXZ } from './layout.js';
+import {
+  planValleyStream,
+  buildValleyStream,
+  checkValleyStream,
+  type ValleyStreamSpec,
+  type ValleyStreamMaterials,
+} from './recipes.js';
 import {
   planGrounding,
   recordGrounding,
@@ -145,6 +152,45 @@ function waterPlan(id: string, spec: SceneWaterSpec | WaterPlan): WaterPlan {
  * registry, atomic components, and final checks consumed by build/check.
  * No second voxel world or independent transaction implementation.
  */
+export type RoomSide = 'north' | 'south' | 'east' | 'west';
+
+export type RoomOpening = Readonly<{
+  side: RoomSide;
+  /** Inclusive world coordinate range along the wall axis (X for north/south, Z for east/west). */
+  from: number;
+  to: number;
+  /** Inclusive world Y range. */
+  y0: number;
+  y1: number;
+  /** Material to place in the opening (e.g. 'glass_pane' or 'glass'); null/undefined leaves it open. */
+  fill?: AuthoringMaterial | null;
+}>;
+
+export type RoomSpec = Readonly<{
+  footprint: RectXZ;
+  floorY: number;
+  /** Wall height above floorY (top beam sits at floorY + height). */
+  height: number;
+  floor?: AuthoringMaterial;
+  plinth?: AuthoringMaterial;
+  wall: AuthoringMaterial;
+  wainscot?: AuthoringMaterial;
+  pillar?: AuthoringMaterial;
+  pillarEvery?: number;
+  beam?: AuthoringMaterial;
+  ceiling?: AuthoringMaterial;
+  openings?: readonly RoomOpening[];
+}>;
+
+export type SceneValleyStreamSpec = Omit<
+  ValleyStreamSpec,
+  'id' | 'region' | 'seed' | 'materials' | 'protection' | 'rules'
+> & {
+  region?: Box;
+  seed?: number;
+  materials: MaterialInputs<ValleyStreamMaterials>;
+};
+
 export class AuthoringScene {
   readonly world: Structure;
   readonly bounds: Box;
@@ -605,6 +651,114 @@ export class AuthoringScene {
       options,
     );
     return plan;
+  }
+
+  valleyStream(id: string, spec: SceneValleyStreamSpec) {
+    const { region, seed, materials: rawMaterials, ...rest } = spec;
+    const plan = this.#planning(id, () =>
+      planValleyStream({
+        ...rest,
+        id,
+        seed: seed ?? this.seed,
+        region: this.#region(region),
+        protection: this.protection,
+        rules: this.#rules,
+        materials: materials<ValleyStreamMaterials>(rawMaterials, ['rock', 'soil', 'surface', 'water', 'bed', 'bank']),
+      }),
+    );
+    const report = buildValleyStream(this.world, plan);
+    if (!report.committed) throw new DiagnosticError(report.diagnostics);
+    this.verify(`${id}:water`, (world) => checkValleyStream(world, plan));
+    return { plan, report, landmarks: plan.landmarks };
+  }
+
+  room(id: string, spec: RoomSpec, options: ComponentOptions = {}) {
+    assertRect(spec.footprint);
+    if (!Number.isSafeInteger(spec.floorY) || !Number.isSafeInteger(spec.height) || spec.height < 1) {
+      throw new Error('room requires integer floorY and height >= 1');
+    }
+    const { x0, x1, z0, z1 } = spec.footprint;
+    const topY = spec.floorY + spec.height;
+    const openings = spec.openings ?? [];
+    const pillarEvery = spec.pillarEvery ?? 0;
+    const isPillarXZ = (x: number, z: number): boolean => {
+      const onX = x === x0 || x === x1;
+      const onZ = z === z0 || z === z1;
+      if (onX && onZ) return true;
+      if (pillarEvery > 0) {
+        if (onZ && (x - x0) % pillarEvery === 0 && x1 - x >= Math.ceil(pillarEvery / 2)) return true;
+        if (onX && (z - z0) % pillarEvery === 0 && z1 - z >= Math.ceil(pillarEvery / 2)) return true;
+      }
+      return false;
+    };
+    const matchOpening = (side: RoomSide, coord: number, y: number): RoomOpening | undefined =>
+      openings.find((op) => op.side === side && coord >= op.from && coord <= op.to && y >= op.y0 && y <= op.y1);
+
+    return this.draw(
+      id,
+      (kit) => {
+        if (spec.floor || spec.plinth) {
+          for (let x = x0; x <= x1; x++) {
+            for (let z = z0; z <= z1; z++) {
+              const isEdge = x === x0 || x === x1 || z === z0 || z === z1;
+              const mat = isEdge ? (spec.plinth ?? spec.floor) : spec.floor;
+              if (mat) kit.put(x, spec.floorY, z, mat);
+            }
+          }
+        }
+        const wallTopY = spec.beam ? topY - 1 : topY;
+        const placeWallCell = (x: number, y: number, z: number, side: RoomSide, coord: number) => {
+          const opening = matchOpening(side, coord, y);
+          if (opening) {
+            if (opening.fill) kit.put(x, y, z, opening.fill);
+            return;
+          }
+          if (spec.pillar && isPillarXZ(x, z)) {
+            kit.put(x, y, z, spec.pillar);
+            return;
+          }
+          if (spec.wainscot && y === spec.floorY + 1) {
+            kit.put(x, y, z, spec.wainscot);
+            return;
+          }
+          kit.put(x, y, z, spec.wall);
+        };
+        for (let y = spec.floorY + 1; y <= wallTopY; y++) {
+          for (let x = x0; x <= x1; x++) {
+            placeWallCell(x, y, z0, 'north', x);
+            if (z1 !== z0) placeWallCell(x, y, z1, 'south', x);
+          }
+          for (let z = z0 + 1; z <= z1 - 1; z++) {
+            placeWallCell(x0, y, z, 'west', z);
+            if (x1 !== x0) placeWallCell(x1, y, z, 'east', z);
+          }
+        }
+        if (spec.beam) {
+          for (let x = x0; x <= x1; x++) {
+            kit.put(x, topY, z0, spec.beam);
+            if (z1 !== z0) kit.put(x, topY, z1, spec.beam);
+          }
+          for (let z = z0 + 1; z <= z1 - 1; z++) {
+            kit.put(x0, topY, z, spec.beam);
+            if (x1 !== x0) kit.put(x1, topY, z, spec.beam);
+          }
+        }
+        if (spec.ceiling) {
+          for (let x = x0 + 1; x <= x1 - 1; x++) {
+            for (let z = z0 + 1; z <= z1 - 1; z++) {
+              kit.put(x, topY, z, spec.ceiling);
+            }
+          }
+        }
+        return {
+          footprint: spec.footprint,
+          floorY: spec.floorY,
+          topY,
+          bounds: { min: [x0, spec.floorY, z0], max: [x1 + 1, topY + 1, z1 + 1] } as Box,
+        };
+      },
+      options,
+    );
   }
 }
 

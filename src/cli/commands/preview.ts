@@ -45,6 +45,7 @@ the building's output/previews/ directory.
   --param k=v             building parameter override
   --width/--height N      viewport size (default 1280x960)
   --no-render             mesh only, skip the browser
+  --no-legend             omit the bottom material legend from PNGs
   --out DIR               override the preview directory
   --report                save preview diagnostics and render metrics
   --check                 run current-model checks and highlight findings (static preview)
@@ -100,6 +101,7 @@ export async function previewCommand(argv: string[], capture?: (snapshot: Previe
       height: { type: 'string' },
       background: { type: 'string' },
       'no-render': { type: 'boolean' },
+      'no-legend': { type: 'boolean' },
       check: { type: 'boolean' },
       light: { type: 'boolean' },
       agent: { type: 'boolean' },
@@ -149,6 +151,7 @@ export async function previewCommand(argv: string[], capture?: (snapshot: Previe
   const cli: PreviewRenderOptions = {
     styleName,
     noRender: Boolean(values['no-render']),
+    noLegend: Boolean(values['no-legend']),
     width,
     height,
     background: values.background,

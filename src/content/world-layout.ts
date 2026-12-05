@@ -1,7 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import { dirname, resolve } from 'node:path';
 import { transform, transformBox, transformPosition, transformState, type Rotation } from '../authoring/transform.js';
-import { assertBox, block, Structure, type Box, type Vec3 } from '../core/structure.js';
+import { assertBox, block, Structure, type Vec3 } from '../core/structure.js';
 import { resolveBuildingArgs, resolveTilePlan, type BuildingArgs } from './definition.js';
 import { findBuilding, type ContentOptions } from './discover.js';
 import { loadBuilding, type LoadedBuilding } from './load.js';

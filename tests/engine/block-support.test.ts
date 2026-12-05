@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { block, Structure } from '../../src/core/structure.js';
 import { minecraftBlock } from '../../src/blocks/registry.js';
 import { blockSupport, buildingBlockSupport } from '../../src/content/block-support.js';
+import { formatCompactBlockSupport, parseBlockNamesList } from '../../src/cli/commands/blocks.js';
 
 test('support gates distinguish simple material selection from valid shaped blocks and Java mapping', () => {
   const result = blockSupport(minecraftBlock('oak_stairs', { weirdo_direction: 2, upside_down_bit: true }));
@@ -55,4 +56,30 @@ test('building report ignores unused palette entries and keeps state variants, c
   assert.equal(result[0].count, 2);
   assert.deepEqual(result[0].sample, [-1, 3, 2]);
   assert.notEqual(result[0].states.hanging, result[1].states.hanging);
+});
+
+test('parseBlockNamesList trims, deduplicates and rejects empty input', () => {
+  assert.deepEqual(parseBlockNamesList(' stone_bricks, glass , stone_bricks ,lantern '), [
+    'stone_bricks',
+    'glass',
+    'lantern',
+  ]);
+  assert.throws(() => parseBlockNamesList(' , , '), /at least one block name/);
+});
+
+test('formatCompactBlockSupport renders one aligned line per block with optional counts', () => {
+  const entries = [
+    blockSupport(minecraftBlock('stone_bricks')),
+    blockSupport(minecraftBlock('lantern', { hanging: true })),
+  ];
+  const table = formatCompactBlockSupport(entries);
+  const lines = table.split('\n');
+  assert.equal(lines.length, 4);
+  assert.match(lines[0], /^block\s+registry\s+preview\s+collision\s+bedrock\s+java\s+states$/);
+  assert.match(lines[2], /^stone_bricks\s+supported\s+supported\s+supported\s+supported\s+mapped\s+-$/);
+  assert.match(lines[3], /^lantern\s+supported\s+supported\s+supported\s+supported\s+mapped\s+\{"hanging":true\}$/);
+
+  const counted = formatCompactBlockSupport([{ ...entries[0], count: 42 }]);
+  assert.match(counted.split('\n')[0], /\bcount\b/);
+  assert.match(counted.split('\n')[2], /stone_bricks\s+42\s+supported/);
 });

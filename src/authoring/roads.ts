@@ -2,7 +2,6 @@ import type { Box, State, Vec3 } from '../core/structure.js';
 import { coordinateDiagnostic, type Diagnostic, type DiagnosticObject } from './diagnostics.js';
 import { SurfaceQuery } from './surface.js';
 import { collisionBoxes } from './traversal.js';
-import { coordinateRandom } from './layout.js';
 import {
   commitConstruction,
   planConstruction,
@@ -752,11 +751,6 @@ export function roadPassability(
     if (cell.lateral === 0) previous = cell;
   }
   return diagnostics;
-}
-
-/** Deterministic decorative variation along a route (never affects passability). */
-export function roadVariation(_plan: RoadPlan, cell: RoadCell, seed: number, channel = 0): number {
-  return coordinateRandom(cell.x, cell.y, cell.z, seed + Math.floor(cell.step / 8), channel);
 }
 
 /** Route distance helper reused by buildings that need "how far from the path am I". */

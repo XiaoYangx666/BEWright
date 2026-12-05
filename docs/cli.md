@@ -11,7 +11,7 @@ node dist/cli/index.js <command> [options]  # 仓库内推荐，不需要全局�
 `bewright` 直接执行 `dist/cli/index.js`。在源码仓库使用前先执行 `npm run build`。
 `npm link` 是指向本仓库的全局符号链接，无需反复 link；修改工具 `src/` 后仍需重新 `npm run build`，常驻预览需重启。建筑 TS 在运行时加载。
 
-`bewright` 是安装后的命令。源码示例使用编译入口。源码仓库自带的 `demo-arch` 支持 `height` 参数、`front` 机位及 `arch` 和 `base` 组件。
+`bewright` 是安装后的命令，安装包同时提供等价的 `bw` 简写。`bewright help` / `--help` 打印命令总览，`--version` / `-v` 打印版本。源码示例使用编译入口。源码仓库自带的 `demo-arch` 支持 `height` 参数、`front` 机位及 `arch` 和 `base` 组件。
 
 安装包用户从自己的工作区运行 `node ./node_modules/bewright/dist/cli/index.js <command>`。工作区是执行命令的目录。接受 `<building>` 的命令可传 id、目录路径（例如 `./my-building`）或清单路径。
 
@@ -57,7 +57,7 @@ node dist/cli/index.js check demo-arch --no-check           # 跳过构件与建
 
 ## `bewright build <building>`
 
-生成模型、缓存视图网格并执行场景构件与建筑检查。默认打印一行摘要。`--export` 把 Bedrock 结构文件放在建筑的 `output/bedrock/`，超出单文件上限时按声明的分片方案输出。
+生成模型、缓存视图网格并执行场景构件与建筑检查。默认打印一行摘要。`--export` 把 Bedrock 结构文件放在建筑的 `output/bedrock/`，超出单文件上限时按声明的分片方案输出；此时会警告不建议用结构方块逐片导入存档，应改用 `bewright import <id>` 直接写入世界。
 
 正常流程**不做任何回读验证**；标准模型诊断、场景构件检查与建筑 `check()` 构成静态检查阶段。`createScene` 的构件会自动注册检查，无需另写建筑 `check()`。检查与 `bewright check` 共用同一执行机制，**不会重复生成模型**。
 
@@ -73,7 +73,7 @@ node dist/cli/index.js build demo-arch --export            # 需要结构文件�
 | `--param k=v` | 覆盖建筑参数（可重复） |
 | `--out DIR` | 产物目录覆盖 |
 | `--cache DIR` | 网格缓存目录覆盖 |
-| `--export` | 额外导出 Bedrock 结构文件：`<id>.mcstructure`；声明了 `tiles` 时写分片与 `assembly.json` |
+| `--export` | 额外导出 Bedrock 结构文件：未超出单文件上限时写单个 `<id>.mcstructure`；超出上限且声明了 `tiles` 时写分片与 `assembly.json`，并提示改用 `bewright import` |
 | `--structure-version 1\|2` | `.mcstructure` 布局版本，默认 `1`；`2` 用 IntArrayTag 存 `block_indices` 并省略空的第二层，实际大小随模型变化，需要 Bedrock 26.50（1.26.50）及以上才能加载 |
 | `--no-check` | 跳过场景注册的构件检查与建筑自己的 `check()` |
 | `--strict` | 把检查警告也算作失败 |
@@ -108,7 +108,7 @@ node dist/cli/index.js preview demo-arch --param height=6 --name tall-arch
 | `--out DIR` | 覆盖 PNG 输出目录 |
 | `--report` | 保存静态预览诊断和渲染数据 |
 | `--view-name <name>` | 使用声明视图：其 region、相机（view/direction/eye/target/fit）与 style |
-| `--all-views` | 渲染全部声明视图，产物名即视图名。同一个模型只生成一次、只差机位的视图只网格化一次，全部视图共用一次浏览器；不写任何磁盘缓存 |
+| `--all-views` | 渲染全部声明视图，每个声明的视图名作为产物前缀。同一个模型只生成一次、只差机位的视图只网格化一次，全部视图共用一次浏览器；不写任何磁盘缓存 |
 | `--focus <id>` | 按组件取景，保留附近上下文 |
 | `--isolate a,b` | 只显示指定组件 |
 | `--hide a,b` | 隐藏指定组件 |
@@ -119,9 +119,11 @@ node dist/cli/index.js preview demo-arch --param height=6 --name tall-arch
 | `--style natural\|contrast` | 预览配色；声明视图的 style 会叠在其上 |
 | `--vanilla-data DIR` | 静态预览读取本机基岩版 `Content/data` 内的原版资源包，包括版本分层和 `__brarchive` |
 | `--resource-pack DIR` | 静态预览追加资源包目录，可重复，后面的资源包优先。加载地形贴图和 `models/` 下的模型 |
-| `--name <slug>` | 产物名，默认 `preview` |
+| `--name <slug>` | 产物名前缀，默认 `preview`；PNG 实际文件名为 `<产物名>-<机位>.png`，例如 `preview-iso.png` |
+| `--background <color>` | 静态预览背景色，默认 `#eaf0f4`；接受 CSS 颜色 |
 | `--width/--height N` | 视口尺寸，默认 1280×960 |
 | `--no-render` | 只生成网格，不启动浏览器 |
+| `--no-legend` | 静态预览不绘制底部材料图例 |
 | `--check` | 静态预览执行当前主模型检查，红框标错误、黄框标未知/警告，选区外不显示；不支持 watch/agent 或其他生成函数的视图 |
 | `--light` | 启用方块光与天空光传播；**默认关闭**，开关会改变光照通道与着色 |
 | `--ambient N` | 光照环境亮度下限，默认 0.18（范围 0–0.9） |
@@ -132,6 +134,7 @@ node dist/cli/index.js preview demo-arch --param height=6 --name tall-arch
 | `--watch` | 常驻交互预览；打印本机 URL，监听源码并局部更新网格 |
 | `--port N` | 常驻预览端口；默认 0 自动选择空闲端口 |
 | `--watch-path <目录>` | 额外监听共享源码目录，可重复；需要 `--watch` |
+| `--json` | 输出机器可读的渲染结果或指标 |
 
 组件参数（`--focus/--isolate/--hide`）只对返回 `Components` 的建筑有效。浏览器默认用已安装的 Chrome；用 `BROWSER_CHANNEL=msedge` 或 `chromium` 切换，或先 `npx playwright install chromium`；无浏览器时用 `--no-render`。
 
@@ -224,12 +227,12 @@ node dist/cli/index.js export demo-arch --edition bedrock --output out/demo-arch
 node dist/cli/index.js export demo-arch  --edition java --name "拱门" --seed 71329
 ```
 
-- `bedrock`：默认写到建筑的 `output/bedrock/`，`--output` 可直接指定单文件路径。`--structure-version 1|2` 选结构布局版本，默认 `1`。`2` 使用 IntArrayTag，可省略空第二层，要求 Bedrock 26.50（1.26.50）及以上。
+- `bedrock`：默认写到建筑的 `output/bedrock/`，`--output` 可直接指定单文件路径。默认执行建筑 `check()`，用 `--no-check` 跳过。`--structure-version 1|2` 选结构布局版本，默认 `1`。`2` 使用 IntArrayTag，可省略空第二层，要求 Bedrock 26.50（1.26.50）及以上。
 - `java`：默认在建筑的 `output/java-worlds/<id>/` 生成 Anvil 存档。`--output` 指定世界目录，或用 `--worlds-dir` 指定 saves 目录。用 `--folder` 可另存一个版本。
 
 导出默认只打印结果路径。`--json` 输出机器可读结果，Bedrock 的 `--report` 可保存构建元数据。
 
-Java `export` 不执行 `check()`，且没有 `--dry-run`；Java 计划请用 `import --edition java --dry-run`，验收直接在客户端加载。
+只有 Java `export` 不执行 `check()`；Java 也没有 `--dry-run`。Java 计划请用 `import --edition java --dry-run`，验收直接在客户端加载。
 
 ## `bewright import <building> --edition bedrock|java`
 
@@ -255,13 +258,14 @@ node ./node_modules/bewright/dist/cli/index.js import ../my-arch --local
 | `--new-world NAME` | 新世界显示名 |
 | `--folder NAME` | 新世界文件夹名 |
 | `--origin x,y,z` | Bedrock 放置原点。默认 `0,64,0`，使用 `--local` 时默认 `0,-60,0`。x/z 必须为 16 的倍数 |
+| `--seed N` | 新世界种子；单建筑 Bedrock/Java 新建世界使用，清单模式缺省取清单的 `seed` |
 | `--spawn x,y,z` | 新世界出生点。Java 默认取建筑声明。Bedrock `--local` 在未旋转且有可用的建筑出生点时换算坐标，否则在平地上从原点向西两格出生。Bedrock 其他模式默认 `0,-60,0` |
 | `--rotation 0\|90\|180\|270` / `--dimension 0\|1\|2` | Bedrock 放置旋转与目标维度；镜像仅公共写入 API 支持，CLI 无 `--mirror` |
 | `--file FILE` | 直接放置已有 `.mcstructure`；sidecar 只接受布局版本 1（v2 文件请用 `--structure-version 1` 重新导出，或改用不带 `--file` 的直接写入） |
 | `--only ID[,ID...]` | 清单模式：只写入选中的放置项，可重复或逗号分隔 |
 | `--except ID[,ID...]` | 清单模式：排除放置项，可与 `--only` 组合 |
 | `--backup-dir DIR` | 写入已有世界前把整档备份到 DIR，默认放在世界同级的父目录 |
-| `--skip-verify` | 跳过写入后的逐格回读与存档保留报告（默认执行） |
+| `--skip-verify` | 写入已有 Bedrock 世界时跳过逐格回读；覆盖统计仍执行，清单模式仍生成存档保留报告。新建世界与 `--file` 不回读 |
 | `--dry-run` | 预演并打印 JSON。单建筑 Bedrock 只解析放置计划，清单模式会生成并校验组合模型 |
 | `--json` | 输出完整写入结果，默认只打印世界路径 |
 | `--report FILE` | 保存写入记录到指定文件 |
@@ -273,9 +277,9 @@ node ./node_modules/bewright/dist/cli/index.js import ../my-arch --local
 
 单建筑 Java 导入保留模型坐标。需要执行建筑 `check()` 时，先对所用建筑运行 `build`。
 
-> 单建筑导入**默认不回读**：写入完成后直接进游戏验收。世界表现异常（方块缺失、围栏/墙连接不对等）需要逐格定位时，用 `cache/sidecar/` 下的 sidecar（如 `blockwright-world-export` / `blockwright-world-diagnose`）把区域回读后自行比对。
+> 单建筑 Bedrock **只在追加已有世界（`--world`）时默认逐格回读**；`--skip-verify` 跳过它。新建世界、`--local` 和 `--file` 不回读，写入完成后直接进游戏验收。世界表现异常（方块缺失、围栏/墙连接不对等）需要逐格定位时，用 `cache/sidecar/` 下的 sidecar（如 `blockwright-world-export` / `blockwright-world-diagnose`）把区域回读后自行比对。
 >
-> 清单模式写入**已有 Bedrock 世界**时默认对比：`worldOverwrites` 列出目标格当前方块与模型不一致的情况（按方块名统计，`matched` 为已经一致的格数，空气不计入覆盖），`verification` 给出写入后的逐格回读，`preservation` 对比 `level.dat` 哈希与玩家记录键。写入时这两份报告来自同一次写入：覆盖统计在写入器读取待合并区块时顺手完成，校验在每批提交后回读该批区块。`--dry-run` 只做分析、不写入；`--skip-verify` 只跳过回读。对比全程不导出 `.mcstructure`，写入前世界必须处于关闭状态。
+> 清单模式写入**已有 Bedrock 世界**时默认对比：`worldOverwrites` 列出目标格当前方块与模型不一致的情况（按方块名统计，`matched` 为已经一致的格数，空气不计入覆盖），`verification` 给出写入后的逐格回读，`preservation` 对比 `level.dat` 哈希与玩家记录键。写入时这两份报告来自同一次写入：覆盖统计在写入器读取待合并区块时顺手完成，校验在每批提交后回读该批区块。`--dry-run` 只做分析、不写入；`--skip-verify` 只跳过回读，覆盖统计与保留报告仍生成。对比全程不导出 `.mcstructure`，写入前世界必须处于关闭状态。
 
 ### 用清单导入多个建筑
 
@@ -359,7 +363,7 @@ node dist/cli/index.js pack --layout tour.json --output artifacts/tour.zip --inc
 
 | 选项 | 说明 |
 |---|---|
-| `--output FILE` | ZIP 路径，默认 `artifacts/<清单名>-source.zip`。清单名为 `layout.json` 时取所在目录名 |
+| `--output FILE` | ZIP 路径，默认 `artifacts/<清单名>-source.zip`；配置了 `outputRoot` 时为 `<outputRoot>/packages/<清单名>-source.zip`。清单名为 `layout.json` 时取所在目录名 |
 | `--root DIR` | 包中源码路径的基准目录，默认当前工作区。建筑和本地引用须位于这个目录内 |
 | `--include PATH` | 额外文件或目录，可重复。用于代码运行时读取的外部资源、计算得到的模块路径等 |
 | `--content DIR` | 额外的建筑发现根，可重复 |
@@ -383,12 +387,13 @@ bewright import --layout ./layout.json --local --folder tour-rebuilt
 node dist/cli/index.js blocks --search log --limit 10
 node dist/cli/index.js blocks --report  # 写 artifacts/block-coverage.json
 node dist/cli/index.js blocks --name oak_stairs --states '{"weirdo_direction":2,"upside_down_bit":true}'
-node dist/cli/index.js blocks --building demo-arch --report
+node dist/cli/index.js blocks --names stone_bricks,glass_pane,wooden_door,lantern --compact
+node dist/cli/index.js blocks --building demo-arch --compact --report
 ```
 
-`--name` 使用固定注册表默认值补全省略的状态；非法状态也会列出失败原因。
+`--name` 使用固定注册表默认值补全省略的状态；非法状态也会列出失败原因。`--names a,b,c` 批量检查多个逗号分隔方块；`--compact` 以一行一方块的紧凑表格输出，便于快速浏览。
 `--building` 检查建筑实际放置的完整状态，不包括没有使用的调色板条目，附带数量与示例坐标；
-支持 `--content` 和 `--param`。`--report` 将结果保存到 `artifacts/block-coverage.json`。
+支持 `--content` 和 `--param`。`--behavior-pack DIR` 可重复，先注册行为包中的自定义方块，再检查名称或建筑。`--report` 将结果保存到 `artifacts/block-coverage.json`。
 普通 `blocks --search` 查询也会在每个默认方块中附上 `support`。
 
 结果分别列出注册表校验、`material()` 简便选材、预览几何、通行碰撞、基岩状态编码和 Java 状态转换。
@@ -421,9 +426,11 @@ node dist/cli/index.js clean --artifacts --apply
 node dist/cli/index.js clean --worlds      # 另外列出本地世界和备份
 node dist/cli/index.js clean --sidecar     # 另外列出已编译的 Rust 写入器
 node dist/cli/index.js clean --game --keep 1
+node dist/cli/index.js clean --game --keep 1 --force
+node dist/cli/index.js clean --no-cache --no-tmp
 ```
 
-普通 `clean` 保留 `cache/sidecar/` 下的写入器，Cargo 中间文件可重新编译。`--game` 只识别带有效 BEWright 创建标记的世界。清掉网格缓存后，需要使用旧网格的脚本可重新运行 `build`。
+普通 `clean` 保留 `cache/sidecar/` 下的写入器，Cargo 中间文件可重新编译。`--game` 只识别带有效 BEWright 创建标记的世界。`--no-cache` / `--no-tmp` 缩小默认扫描范围；`--force` 允许在 Minecraft 运行时执行 `--game --apply`，只在前述路径已核对时使用。清掉网格缓存后，需要使用旧网格的脚本可重新运行 `build`。
 
 ## 工作区配置
 

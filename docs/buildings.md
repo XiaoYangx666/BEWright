@@ -20,7 +20,7 @@ buildings/pavilion/
 建筑可作为内容根的直接子目录，也可将含 manifest 的建筑目录本身指定为内容根。
 源码仓库用根配置注册 `examples/` 下的示例。独立工作区默认扫描自己的 `buildings/`。
 
-要分享源码和现有结果，可以复制或压缩整个建筑目录。收到后用 `bewright import ./pavilion --local` 从源码生成独立世界，也可直接复制 `output/` 内的存档到游戏目录。单个基岩结构文件可用结构方块或 `bewright import --file` 放置。超大建筑的分片由 `assembly.json` 记录摆放信息，整座写入可直接使用建筑目录。为方便复现，建筑 README 可记录使用的参数、目标版本和出生点。
+要分享源码和现有结果，可以复制或压缩整个建筑目录。收到后用 `bewright import ./pavilion --local` 从源码生成独立世界，也可直接复制 `output/` 内的存档到游戏目录。单个基岩结构文件可用结构方块或 `bewright import --file` 放置。超大建筑的分片由 `assembly.json` 记录摆放信息；这类建筑不建议用结构方块逐片导入，应直接用 `bewright import` 写入世界。为方便复现，建筑 README 可记录使用的参数、目标版本和出生点。
 
 一张地图包含多座建筑时，可用 `bewright pack --layout layout.json` 打包导入清单和它引用的建筑源码。清单记录各实例的参数、位置和朝向，以及地图出生点。[源码打包](cli.md#bewright-pack---layout-file)
 
@@ -45,11 +45,11 @@ buildings/pavilion/
 | `name` | 是 | 人类可读名称，写入世界名与报告 |
 | `entry` | 是 | 相对建筑目录的入口模块，必须留在目录内 |
 | `editions` | 否 | `bedrock` / `java`，默认 `["bedrock"]` |
-| `status` | 否 | `stable`（默认）或 `wip`；`wip` 建筑仍可被 `list` 发现、按 id 构建，但会被全量测试门跳过（`BLOCKWRIGHT_TEST_WIP=1` 可纳入） |
+| `status` | 否 | `stable`（默认）或 `wip`；当前只影响 `list` 的显示标记，不改变构建或测试行为 |
 
 清单只用于**发现**，不承载生成逻辑；真正的配置在入口模块里，因此可以用 TypeScript 表达计算出来的视图、调色板和校验。
 
-并行开发时给半成品加 `"status": "wip"`，它会被通用内容测试跳过；显式按 id 构建仍会执行，不应把 `wip` 当作所有批处理的过滤保证。
+半成品可标记 `"status": "wip"`，但这只是元数据，不会自动跳过构建、测试或导出。
 
 ## 入口模块
 
@@ -77,7 +77,7 @@ export default defineBuilding({
 
 一次命令、固定参数内，相同的 `build` 函数会被复用；视图的状态准备在分离快照上执行。生成函数应创建自己的模型；检查函数只检查，不修改模型。
 
-建筑统一从 `blockwright` 或其公开子路径导入 API。独立项目可安装工具包以获得类型声明，也可让 `bewright` 直接加载外部目录。没有 `package.json` 的建筑目录推荐用 `.mts` 或 `.mjs` 声明 ESM；`bewright init <id>` 会创建最小示例。
+建筑统一从 `bewright` 或其公开子路径导入 API。独立项目可安装工具包以获得类型声明，也可让 `bewright` 直接加载外部目录。`blockwright` 旧包名只在 CLI 加载既有内容时作为兼容别名解析。没有 `package.json` 的建筑目录推荐用 `.mts` 或 `.mjs` 声明 ESM；`bewright init <id>` 会创建最小示例。
 
 ### `BuildingDefinition` 字段
 
@@ -91,9 +91,10 @@ export default defineBuilding({
 | `views` | 否 | 预览/网格视图；省略时用 `bounds` 生成一个以 id 命名的 iso 视图 |
 | `tiles` | 否 | 分片方案；`false` 禁用分片，单文件仍须满足体积上限 |
 | `editions` | 否 | 默认 `["bedrock"]` |
-| `artifacts` | 否 | 库调用 `runBuild` 的旧产物目录配置。CLI 使用建筑的 `output/`，也可用 `--out` 显式覆盖 |
+| `artifacts` | 否 | 库调用 `runBuild` 的产物目录配置。CLI 默认使用建筑的 `output/`，配置 `outputRoot` 时使用其下的分类目录，也可用 `--out` 显式覆盖 |
 | `cache` | 否 | 网格缓存目录，默认 `cache/meshes/<id>` |
 | `check(ctx)` | 否 | 建筑自有校验；可抛错或返回结构化诊断 |
+| `previewPlaceholderBlocks` | 否 | 允许使用占位预览几何的方块完整名称名单（如 `minecraft:chest`）；这些方块只报警告，不影响导出数据 |
 
 使用 [`createScene`](authoring-guide.md) 时返回 `scene.world` 即可。框架自动执行场景中注册的构件检查与额外断言，
 即使建筑省略 `check()`，这部分检查仍会运行。建筑自有 `check()` 用于补充自己的场景规则。
@@ -152,6 +153,8 @@ node dist/cli/index.js preview <id> --all-views            # 一次渲染全部
 
 单个 `.mcstructure` 的体积上限是 `2_000_000` 方块。需要导出（`bewright build --export` / `bewright export`）且超过上限的建筑**必须**声明 `tiles`，否则会报错并提示；`assembly.json` 记录每片的文件名、偏移和尺寸。
 
+超过上限而输出分片时，命令会给出警告：**不建议用结构方块逐片导入存档**（分片多、原点和坐标容易对错），应改用 `bewright import <id>` 直接把整座建筑写入世界。分片适合交付单文件或外部工具检查，不是大建筑的推荐导入方式。
+
 `tiles` 把三件事分开表达，**导出分片大小不再隐式决定世界放置行为**：
 
 ```ts
@@ -187,7 +190,7 @@ check: ({ world, model, args, inspect, diagnostics, surfaces, protection, bounds
 }
 ```
 
-`check` 由 `bewright build`、`bewright check` 和 `npm test` 的通用内容测试共同执行，因此新增建筑会自动纳入回归。上下文里 `world/model/args/inspect/diagnostics` 是原来的字段（保持兼容），新增的都是可选：
+`check` 由 `bewright build`、`bewright check` 等显式命令执行；`npm test` 只运行仓库内的引擎测试，不会自动发现并检查所有外部建筑。上下文里 `world/model/args/inspect/diagnostics` 是基础字段，其余新增字段都是可选：
 
 | 字段 | 用途 |
 |---|---|
@@ -203,7 +206,7 @@ check: ({ world, model, args, inspect, diagnostics, surfaces, protection, bounds
 1. 命令行 `--content DIR_OR_MANIFEST`（可重复）
 2. 环境变量 `BLOCKWRIGHT_CONTENT_PATH`（多个路径用系统分隔符）
 3. 工作区配置的 `contentRoots`
-4. 当前工作区的 `buildings/`
+4. 当前工作区配置的 `sourceRoot`（未配置时为 `buildings/`）
 
 这些来源合并发现，同一清单只加载一次。不同清单若声明同一个 `id`，按 id 查找会报错。传目录或清单路径可直接选择对应建筑，适合比较两个版本。配置中的相对路径从配置文件所在目录解析。
 

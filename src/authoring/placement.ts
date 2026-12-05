@@ -6,7 +6,6 @@ import { structureIdentity } from './model-target.js';
 import { AIR, assertBox, contains, type Structure, type Box, type State, type Vec3 } from '../core/structure.js';
 import {
   coordinateDiagnostic,
-  DiagnosticSink,
   isDiagnosticError,
   mergeDiagnostics,
   DiagnosticError,
@@ -562,30 +561,6 @@ export function placeObject(world: Structure, request: PlacementRequest): Placem
     projection: plan.projection,
     ms: Date.now() - started,
   };
-}
-
-/** Placement that raises on rejection, for callers that treat failure as fatal. */
-export function placeObjectOrThrow(world: Structure, request: PlacementRequest): PlacementReport {
-  const report = placeObject(world, request);
-  if (!report.accepted) throw new DiagnosticError(report.diagnostics);
-  return report;
-}
-
-/** One info line per batch, so reports show candidate/success counts. */
-export function placementSummary(
-  reports: readonly PlacementReport[],
-  options: Readonly<{ object?: DiagnosticObject | string; source?: string }> = {},
-): Diagnostic[] {
-  if (!reports.length) return [];
-  const sink = new DiagnosticSink();
-  const accepted = reports.filter((report) => report.accepted).length;
-  const rejected = reports.length - accepted;
-  sink.info(
-    'placement.summary',
-    `${accepted}/${reports.length} 个候选放置成功（写入 ${reports.reduce((n, r) => n + r.written, 0)} 格，移除 ${reports.reduce((n, r) => n + r.removed, 0)} 格${rejected ? `，拒绝 ${rejected}` : ''}）`,
-    { object: options.object ?? 'placement', source: options.source ?? 'placement' },
-  );
-  return sink.list();
 }
 
 export { DiagnosticError, isDiagnosticError, transformBox, describeTransform };

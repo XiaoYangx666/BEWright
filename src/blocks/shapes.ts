@@ -307,6 +307,26 @@ function supportedBoxes(s: State, neighbor: (delta: Vec3) => State | null): Cubo
     }
     return result;
   }
+  if (materials[k].geometry === 'pane') {
+    const result: Cuboid[] = [[0.4375, 0, 0.4375, 0.5625, 1, 0.5625]];
+    for (const [dx, dz] of [
+      [-1, 0],
+      [1, 0],
+      [0, -1],
+      [0, 1],
+    ]) {
+      const n = neighbor([dx, 0, dz]);
+      if (!n) continue;
+      const ng = materials[kind(n)].geometry;
+      if (!(fullCube(n) || ng === 'pane' || ng === 'glass')) continue;
+      result.push(
+        dx
+          ? [dx < 0 ? 0 : 0.5, 0, 0.4375, dx < 0 ? 0.5 : 1, 1, 0.5625]
+          : [0.4375, 0, dz < 0 ? 0 : 0.5, 0.5625, 1, dz < 0 ? 0.5 : 1],
+      );
+    }
+    return result;
+  }
   if (materials[k].geometry === 'fence') {
     const result: Cuboid[] = [[0.375, 0, 0.375, 0.625, 1, 0.625]];
     for (const [dx, dz] of [
@@ -326,7 +346,7 @@ function supportedBoxes(s: State, neighbor: (delta: Vec3) => State | null): Cubo
     }
     return result;
   }
-  throw new Error(`No POC visual model: ${s.name}`);
+  throw new Error(`No preview geometry: ${s.name}`);
 }
 
 export const validateVisual = validateBlockState;

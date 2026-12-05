@@ -27,7 +27,7 @@ node dist/cli/index.js preview $buildingId --name review
 node dist/cli/index.js blocks --building $buildingId --report
 ```
 
-检查构建摘要和建筑目录 `output/previews/` 中的实际 PNG。需要保存详细构建检查时用 `build --report`。`build` 默认执行建筑 `check()`，普通预览、导入及 Java 导出不代替这一步。
+检查构建摘要和建筑目录 `output/previews/` 中的实际 PNG。需要保存详细构建检查时用 `build --report`。`build` 与 Bedrock `export` 默认执行建筑 `check()`；普通预览、导入及 Java 导出不代替这一步。
 
 需要持续迭代时，在单独终端启动：
 
@@ -89,4 +89,4 @@ Java 保留模型世界坐标，目标目录必须不存在；`import --edition 
 | 修改后截图不变 | 查 `/state` 的 error/revision，再查监听目录；工具源码修改需重编并重启 |
 | 洋红占位或无法导出 | `blocks --name <name>` 或 `blocks --building <id> --report`，逐项看注册表、预览、碰撞及版本转换 |
 | 游戏正在运行、世界已存在 | 关闭对应游戏再写入，或选新的隔离目标；不自动使用 `--force` 或删除旧世界 |
-| 实机方块或坐标异常 | 保留该次参数和报告；确需逐格定位时用 `cache/sidecar/` 下的 sidecar 回读已写入区域再与重建模型比对（[验收清单](game-acceptance.md)）；工具不再提供结构文件回读的 CLI 入口 |
+| 实机方块或坐标异常 | 保留该次参数和报告；已注册部署目标先用 `bewright diff` 比较存档与源码，需要文件级证据时用 `bewright export region`；其他区域可用 `cache/sidecar/` 下的 sidecar 回读后自行比对（[验收清单](game-acceptance.md)） |

@@ -143,6 +143,8 @@ export type BuildResult = Readonly<{
   cacheDir: string;
   exported: boolean;
   structureFile: string | null;
+  /** Set when tiled export was used above the single-file budget; recommend direct world import. */
+  exportNotice: string | null;
   files: readonly string[];
   /** Unified diagnostics for the generated model (model stage + preview mesh stage). */
   diagnostics: readonly Diagnostic[];
@@ -392,6 +394,7 @@ export async function runBuild(loaded: LoadedBuilding, request: BuildRequest = {
   }
 
   const tiles: { file: string; offset: number[]; size: number[] }[] = [];
+  let exportNotice: string | null = null;
   if (exportRequested && resolvedTiles && !request.structurePath && (!managedOutput || !structureFile)) {
     const { region, shard } = resolvedTiles.export;
     const { origin } = resolvedTiles.placement;
@@ -430,6 +433,10 @@ export async function runBuild(loaded: LoadedBuilding, request: BuildRequest = {
       ),
     );
     files.push(assemblyFile);
+    if (volume > EXPORT_VOLUME_BUDGET)
+      exportNotice =
+        `Structure volume ${volume} exceeds the single-file budget ${EXPORT_VOLUME_BUDGET}; wrote ${tiles.length} tiles. ` +
+        `Importing tiles one by one with structure blocks is error-prone; use "bewright import ${definition.id}" to write the whole building into a save instead.`;
   }
   const exportMs = performance.now() - t;
 
@@ -503,6 +510,7 @@ export async function runBuild(loaded: LoadedBuilding, request: BuildRequest = {
     },
     exported: exportRequested,
     structureFormatVersion: exportRequested ? structureVersion : null,
+    exportNotice,
     gameVerified: false,
   };
   if (writeMetadata) {
@@ -543,6 +551,7 @@ export async function runBuild(loaded: LoadedBuilding, request: BuildRequest = {
     cacheDir,
     exported: exportRequested,
     structureFile,
+    exportNotice,
     files,
     diagnostics,
     check,

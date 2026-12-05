@@ -33,7 +33,7 @@ node dist/cli/index.js import demo-arch --edition java --world "D:\Minecraft\sav
 node dist/cli/index.js import demo-arch --edition java --local  # 写到建筑的 output/java-worlds/
 ```
 
-独立导出默认保存在建筑的 `output/java-worlds/<id>/`。`--world` 在 Java 分支表示新输出目录。
+独立导出默认保存在建筑的 `output/java-worlds/<id>/`；配置 `outputRoot` 时改到 `<outputRoot>/java-worlds/<id>/`。`--world` 在 Java 分支表示新输出目录。
 
 多个建筑生成一个 Java 存档时，用 `import --layout tour.json --edition java --local --folder tour-java`。各建筑的落点、朝向和世界出生点取自清单。此命令将存档写到工作区的 `worlds/java/tour-java/`。 [清单格式](cli.md#用清单导入多个建筑)
 
@@ -65,7 +65,7 @@ console.log(result);
 - `Structure` 的 X/Y/Z 世界坐标原样保留，包括负区块坐标；支持的 Y 范围为 -64 至 319。
 - 写入过的区段中，未设置的体素会成为 Java 空气。显式空气也会创建对应区块，用于表达清空区域。
 - 当前转换器覆盖同名普通方块，以及常用楼梯、台阶、朝向、门、床、树叶和水状态。无法可靠转换的 Bedrock 状态会报错。
-- **栅栏/墙/铁栏杆的连接状态由导出器自动计算**：`*_fence`、`*_wall`、`*_bars`/`*_pane` 会扫描 4 个水平邻居并写入 `north/east/south/west/up`。栅栏用 `true/false`；铁栏杆用 `true/false`。场景只需写方块名即可自动相连。
+- **栅栏/墙/铁栏杆的连接状态由导出器自动计算**：`*_fence`、`*_wall`、`*_bars`/`*_pane` 会扫描 4 个水平邻居并写入 `north/east/south/west`。栅栏用 `true/false`，并按下方支撑派生 `up`；墙按连接方向数派生 `up`；铁栏杆/玻璃板只写四个水平连接。场景只需写方块名即可自动相连。
 - **墙（`*_wall`）的水平连接**：与**非空气、非树叶的已设置方块**连接（含石砖、墙体等），方向值用 `low`/`none`，完全由相邻方块决定（不受场景硬编码 `wall_connection_type` 影响）。
 - **墙的 `up` 规则（当前实现）**：恰好有 2 个方向连接时写 `up:false`，其余数量写 `up:true`，覆盖场景的 `wall_post_bit`。当前未区分直段与转角的两向连接，与 Bedrock 的“仅直段降低柱头”规则不同；转角表现需另行在目标客户端验收。
 - 第一阶段不导出实体、方块实体、生物群系细节、光照或高度图；Java 会在首次加载时补算派生数据。

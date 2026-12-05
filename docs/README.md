@@ -10,7 +10,7 @@ Agent 从根目录 [AGENTS.md](../AGENTS.md) 开始，再按任务读取。本�
 | [源码打包](cli.md#bewright-pack---layout-file) | 怎样把多建筑地图交给别人继续编辑和重建？ |
 | [建筑内容契约](buildings.md) | manifest、参数、视图、分片和检查函数怎样声明？ |
 | [公共创作能力](authoring.md) | 哪些通用几何与校验可复用，坐标如何解释？ |
-| [开始创作](authoring-guide.md) | 怎样用统一入口组合构件，调整材料与几何，并自动检查？ |
+| [开始创作](authoring-guide.md) | 一页上手 `createScene`、高频签名、坐标/状态坑与最短命令闭环 |
 | [架构](architecture.md) | 行为属于哪个模块，应定位哪些实现与测试？ |
 | [Java 导出](java-world-export.md) | 新世界输出路径、坐标与版本边界是什么？ |
 | [游戏验收](game-acceptance.md) | 怎样记录实际加载、外观和通行结果？ |

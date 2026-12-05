@@ -19,7 +19,7 @@ node dist/cli/index.js preview demo-arch --watch
 
 打开预览命令打印的本地地址，即可查看仓库自带的拱门示例。需要导出 Bedrock 结构文件时，在构建命令末尾加 `--export`。
 
-运行 `node dist/cli/index.js init starter` 可在 `buildings/starter/` 创建自己的建筑。已有建筑时，可以放入 `buildings/` 或向命令传入其目录路径。加载建筑会执行目录中的 JS 或 TS，使用可信来源。每座建筑的预览、结构文件和本地存档都放在自己的 `output/` 下。建筑可连同所需的共享模块一起分享。[创作入门](docs/authoring-guide.md)
+运行 `node dist/cli/index.js init starter` 可在 `buildings/starter/` 创建自己的建筑。已有建筑时，可以放入 `buildings/` 或向命令传入其目录路径。加载建筑会执行目录中的 JS 或 TS，使用可信来源。默认每座建筑的预览、结构文件和本地存档都放在自己的 `output/` 下；配置 `outputRoot` 后改为该目录下的分类子目录。建筑可连同所需的共享模块一起分享。[创作入门](docs/authoring-guide.md)
 
 需要持续开发一张地图时，可复制 [建筑项目范本](examples/building-project/README.md)。范本包含一个可预览的小建筑和地图布局，使用 `src/` 管理源码、`dist/` 收集产物、`cache/` 保存缓存，并提供首次导入和后续差量部署的命令。
 

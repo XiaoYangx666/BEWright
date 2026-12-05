@@ -257,12 +257,6 @@ export function addFields(...fields: readonly Field2[]): Field2 {
   return field(fields.map((item) => item.id).join('+'), (x, z) => fields.reduce((sum, item) => sum + item.at(x, z), 0));
 }
 
-export function maxFields(...fields: readonly Field2[]): Field2 {
-  return field(fields.map((item) => item.id).join('|'), (x, z) =>
-    fields.reduce((best, item) => Math.max(best, item.at(x, z)), -Infinity),
-  );
-}
-
 /** Blend two fields with a mask field in [0,1]. */
 export function blendFields(base: Field2, detail: Field2, mask: Field2): Field2 {
   return field(`${base.id}~${detail.id}`, (x, z) => {

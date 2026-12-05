@@ -30,6 +30,7 @@ const VIEWS = ['iso', 'top', 'front', 'side'] as const;
 export type PreviewRenderOptions = {
   styleName: string;
   noRender: boolean;
+  noLegend?: boolean;
   width: number;
   height: number;
   background?: string;
@@ -244,7 +245,7 @@ export async function preparePreviewJob(
     diagnostics,
     markers: diagnosticMarkers(cli.findings ?? [], region),
     textures: models ? [...(meshed.textures ?? []), ...models.batches()] : meshed.textures,
-    legend,
+    ...(cli.noLegend ? {} : { legend }),
     lighting: { ambient: cli.ambient, exposure: cli.exposure, curve: cli.curve, day: cli.day },
     ...(job.direction ? { direction: job.direction } : {}),
     ...(job.eye ? { eye: job.eye } : {}),

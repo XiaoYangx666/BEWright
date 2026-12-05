@@ -6,7 +6,7 @@
 
 | 任务 | 最小阅读集合 |
 |---|---|
-| 新建或调整建筑 | [内容契约](docs/buildings.md) → [公共创作能力](docs/authoring.md) → 目标建筑的 manifest 与入口 |
+| 新建或调整建筑 | [开始创作与速查](docs/authoring-guide.md) → 按需查 [内容契约](docs/buildings.md) / [API 参考](docs/authoring.md) → 目标建筑的 manifest 与入口 |
 | 预览、截图、调机位 | [执行流程](docs/agent-workflows.md) → [CLI 预览接口](docs/cli.md#agent-模式与脚本接口) |
 | 写入或交付世界 | [执行流程](docs/agent-workflows.md) → [CLI](docs/cli.md)；Java 加读 [Java 导出](docs/java-world-export.md) |
 | 修复工具 | [架构](docs/architecture.md) → 对应 `src/` 模块与 `tests/engine/` 测试 |
@@ -20,8 +20,8 @@
 - `npm run build` 编译工具；`node dist/cli/index.js build <id>` 生成建筑。建筑 TS 在运行时加载，只改建筑通常无需重编工具。
 - 仓库 README 的示例位于 `examples/demo-arch/`，用户建筑默认位于自己的 `buildings/<id>/`。使用 `bewright` 公共导出。不要向 CLI 增加建筑专用分支。用户要求原创时，不读取、复制或改造其他建筑作为设计来源。
 - `Box`、`bounds`、`region` 与 `Structure.fill()` 是半开区间；authoring 的 `RectXZ` 是闭区间。显式空气会清除方块，VOID/未设置位置在 Bedrock 放置时保持原世界。
-- 先查询具体状态的支持情况，不把预览几何支持等同于碰撞、导出或游戏支持。入口：`node dist/cli/index.js blocks --name <name>`。
-- 默认不回读世界或结构文件，也不产出结构文件（`build --export` 才写）；`registry verify` 用于注册表与编码器的独立回读，世界级核验以进游戏为准（需要脚本化逐格比对时直接调用 `cache/sidecar/` 下的 sidecar）。
+- 先查询具体状态的支持情况，不把预览几何支持等同于碰撞、导出或游戏支持。入口：`node dist/cli/index.js blocks --names <a,b,c> --compact`（单方块查状态用 `--name <name>`）。
+- 默认不产出结构文件（`build --export` 才写）。写入已有 Bedrock 世界时默认逐格回读；除此之外默认不回读世界或结构文件。`registry verify` 用于注册表与编码器的独立回读，最终核验以进游戏为准（需要脚本化逐格比对时直接调用 `cache/sidecar/` 下的 sidecar）。
 - 交付优先使用唯一命名的新世界。只在任务明确包含追加时写已有 Bedrock 世界；Java 始终创建新目录。不要用 `--force` 绕过正在运行的游戏，也不要把清理世界作为构建的附带步骤。
 - 分别报告生成、外观预览、室内与通行、世界写入、实际游戏观察。没有当前世界的实机证据，就标记游戏内未验证；历史成功、静态检查、sidecar 成功都不能替代它。
 

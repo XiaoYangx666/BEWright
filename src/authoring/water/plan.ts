@@ -474,19 +474,3 @@ function columnRange(column: WaterColumn): Vec3[] {
   for (let y = column.top; y >= column.bottom; y--) cells.push([column.x, y, column.z]);
   return cells;
 }
-
-/** Water surface cells of a completed system, for downstream plants and checks. */
-export function waterSurfaceCells(plan: WaterPlan): Vec3[] {
-  const out: Vec3[] = [];
-  for (const segment of plan.segments) out.push(...segment.surfaceCells);
-  return out;
-}
-
-/** True when a cell lies in any pool basin of the plan. */
-export function inPoolBasin(plan: WaterPlan, x: number, y: number, z: number): boolean {
-  return plan.segments.some((segment) => {
-    if (segment.spec.kind !== 'pool') return false;
-    if (segment.spec.outline && !segment.spec.outline(x, z)) return false;
-    return !!segment.spec.basin && contains(segment.spec.basin, x, y, z);
-  });
-}

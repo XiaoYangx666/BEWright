@@ -607,15 +607,3 @@ export function commitConstruction(
   }
   return { written, removed, unchanged };
 }
-
-/** Report shape used by the convenience entry points below. */
-export function constructionSummary(plan: ConstructionPlan): Diagnostic {
-  return coordinateDiagnostic({
-    rule: 'construction.summary',
-    severity: 'info',
-    object: plan.object,
-    region: plan.bounds ?? emptyBox(),
-    message: `${plan.id}：写入 ${plan.writes.length} 格、挖除 ${plan.carves.length} 格（重复 ${plan.merges.duplicates}、层替换 ${plan.merges.replaced}、覆盖 ${plan.merges.overwritten}、回填 ${plan.merges.refilled}、开挖 ${plan.merges.excavated}）`,
-    source: 'construction',
-  });
-}

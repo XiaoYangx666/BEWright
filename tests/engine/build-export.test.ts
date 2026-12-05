@@ -66,6 +66,37 @@ test('export: true writes the single-file structure back', async () => {
   }
 });
 
+test('oversized tiled export warns that structure-block tile import is error-prone', async () => {
+  const dir = scratch('oversized');
+  // 200 x 60 x 200 = 2,400,000 cells, above the 2,000,000 single-file budget.
+  const large = defineBuilding({
+    id: 'oversized-export-fixture',
+    name: 'Oversized export fixture',
+    bounds: { min: [0, 0, 0], max: [200, 60, 200] },
+    tiles: { export: { shard: 64, region: { min: [0, 0, 0], max: [200, 60, 200] } } },
+    build() {
+      const world = new Structure();
+      world.set(0, 0, 0, block('stone'));
+      return world;
+    },
+  });
+  const source: LoadedBuilding = { ...loaded, definition: large };
+  try {
+    const result = await runBuild(source, { artifactDir: dir, export: true, check: false });
+    assert.equal(result.structureFile, null);
+    assert.equal(result.report.exported, true);
+    assert.ok(result.exportNotice);
+    assert.match(result.exportNotice!, /bewright import oversized-export-fixture/);
+    assert.match(result.exportNotice!, /error-prone/);
+    assert.equal(result.report.exportNotice, result.exportNotice);
+    const files = await readdir(result.artifactDir);
+    assert.ok(files.includes('assembly.json'));
+    assert.ok(files.some((file) => file.startsWith('tile-')));
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
 test('CLI delivers a structure beside the building without default metadata', async (t) => {
   await mkdir('cache', { recursive: true });
   const root = await mkdtemp(join('cache', 'minimal-delivery-'));

@@ -606,17 +606,3 @@ export function growVegetation(world: Structure, spec: VegetationSpec): Vegetati
   commitConstruction(world, construction);
   return { ...report, committed: true };
 }
-
-/** Distances between placed plants, useful for "实际覆盖" assertions in tests. */
-export function nearestNeighbourDistances(cells: readonly Vec3[]): number[] {
-  const out: number[] = [];
-  for (const [index, cell] of cells.entries()) {
-    let best = Infinity;
-    for (const [otherIndex, other] of cells.entries()) {
-      if (index === otherIndex) continue;
-      best = Math.min(best, Math.hypot(cell[0] - other[0], cell[2] - other[2]));
-    }
-    if (Number.isFinite(best)) out.push(best);
-  }
-  return out;
-}

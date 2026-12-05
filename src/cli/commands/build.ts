@@ -81,6 +81,7 @@ export async function buildCommand(argv: string[]): Promise<number> {
   } else {
     console.log(`${result.definition.id}：${result.inspect.occupied} 格，检查 ${result.check.status}`);
     if (result.exported || values.report) console.log(result.artifactDir);
+    if (result.exportNotice) console.error(`warning: ${result.exportNotice}`);
     if (result.check.message) console.error(`检查失败：${result.check.message}`);
     for (const line of formatDiagnostics(
       result.diagnostics.filter((item) => item.severity !== 'info'),

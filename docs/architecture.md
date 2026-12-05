@@ -18,6 +18,7 @@ src/                          工具本体（可独立发布）
 ├── preview/                  selection.ts（focus/isolate/slice）、camera.ts（正交自动取景）、incremental.ts（实时缓存）
 ├── targets/                  导出与写入目标
 │   ├── bedrock/              mcstructure.ts（NBT 导出）、world.ts（直接写入）、create.ts（新建世界）
+│   │                         deployment.ts（差量部署）、readback.ts（区域回读）、preserve.ts（存档保留对比）
 │   └── java/                 world.ts（Anvil 导出封装）、blocks.ts（Bedrock→Java 状态转换）
 ├── authoring/                建筑编写辅助（通用机制层）
 │   ├── scene.ts              createScene 组合入口，共享模型、地表、保护与原子构件
@@ -45,6 +46,7 @@ src/                          工具本体（可独立发布）
 │   ├── context.ts            显式项目输出范围；CLI 保持当前工作目录默认值
 │   ├── config.ts             blockwright.config.json
 │   ├── paths.ts              项目根、artifacts/cache/worlds、原子写、manifest
+│   ├── deployment-target.ts  部署目标、基线、锁与备份目录
 │   └── sidecar.ts            统一 sidecar 调用（二进制解析、spawn、JSON 结果解析）
 ├── content/                  外部建筑内容子系统
 │   ├── model.ts              共享生成与目标准备；命令内按生成函数复用，视图状态推导与源模型隔离
@@ -62,7 +64,7 @@ src/                          工具本体（可独立发布）
     ├── render/render.ts      Playwright + Three.js 渲染器
     ├── render/prepare.ts     模型选区、场景缓冲与实时快照准备；worker 直接接收解析后的请求
     ├── fixtures/             引擎自带样例（方块画廊）
-    └── commands/             init/list/check/build/preview/export/import/pack/blocks/registry/sidecar/clean
+    └── commands/             init/list/check/build/preview/export/import/deployment(target, deploy, diff)/pack/blocks/registry/sidecar/clean
 ```
 
 ## 数据流
@@ -127,12 +129,12 @@ ModelCheckSummary { status, executed, severity, counts, diagnostics }
 
 区块文件是**压缩打包**的（`src/mesh/cache.ts`）：颜色与透明度存成每区块的小表加逐顶点索引，方块光与天空光各 4 bit 合成一个字节，顶点坐标按区块原点存成定标 int16。每一步在打包时都校验可精确还原，不能精确的通道自动退回原始 float32（例如玻璃的 0.04 内缩不是二进制小数），所以解码永远与网格器输出逐位一致。读取端只有两处实现：`unpackMeshData`（Node）与 `meshChunkDecoderSource()`（注入两个预览页面），并由测试逐值比对两者。
 
-日常流程只做生成、网格化、构件与建筑检查及报告产物，**不产出结构文件、不做任何回读验证**；结构文件用 `--export` 显式索取，写入后直接进游戏验收。
+日常流程只做生成、网格化、构件与建筑检查及报告产物，**不产出结构文件、不做任何回读验证**；结构文件用 `--export` 显式索取。世界写入的校验只在导入已有 Bedrock 存档时默认执行，其余写入后直接进游戏验收（见 [CLI 参考](cli.md) 的 import 一节）。
 
 ## 建筑与工具的边界
 
 - 工具**不静态 import** 任何建筑；`buildings/` 只作为默认内容路径或说明文字出现。
-- 建筑通过 `blockwright` 包的公开导出调用 API。CLI 也能加载未单独安装工具包的外部建筑。
+- 建筑通过 `bewright` 包的公开导出调用 API。CLI 也能加载未单独安装工具包的外部建筑。
 - 内容根可指向工作区外的目录，CLI 也可直接接收建筑目录或 manifest。发现、加载和校验均在运行时完成。
 - 仓库配置只额外注册 `examples/`，便于从仓库根运行文档命令。引擎测试使用仓库示例与独立夹具。
 
@@ -140,7 +142,7 @@ ModelCheckSummary { status, executed, severity, counts, diagnostics }
 
 ## authoring 内部边界
 
-建筑继续从 `blockwright` / `blockwright/authoring` 使用公共 API；原来的 `fields.ts`、`waters.ts`、`placement.ts` 导出保持兼容。内部按阶段定位实现：
+建筑继续从 `bewright` / `bewright/authoring` 使用公共 API；`blockwright` 旧包名只在 CLI 加载既有内容时作为兼容别名，原来的 `fields.ts`、`waters.ts`、`placement.ts` 导出保持兼容。内部按阶段定位实现：
 
 推荐通过 `createScene` 组织新内容。`scene.ts` 只组合下表中的既有规划、施工与检查能力，不依赖内容发现、CLI、网格或世界写入。任意造型通过同一个 `BlockKit` 写入施工记录；`StructureKit` 用相同动作直接生成独立构件。材料回调只在规划时执行，提交应用已验证操作。构件返回的计划供后续几何引用，最终检查读取实际 `Structure`。
 
@@ -170,7 +172,7 @@ node dist/cli/index.js <command>
 
 编译入口避免 CLI 运行时依赖 `tsx` / esbuild 的子进程与管道。npm 安装的 `bewright` 直接使用 `dist/cli/index.js`。
 
-`dist/cli/index.js` 和实时预览 worker 启动时注册 `resolve-hooks.ts`。相对的 `.js` / `.mjs` 解析失败后改试 `.ts` / `.mts`。外置建筑找不到 `blockwright` 包时，回退到启动当前 CLI 的工具包。
+`dist/cli/index.js` 和实时预览 worker 启动时注册 `resolve-hooks.ts`。相对的 `.js` / `.mjs` 解析失败后改试 `.ts` / `.mts`。外置建筑找不到 `bewright` 包时，回退到启动当前 CLI 的工具包；旧 `blockwright` 导入会映射到它。
 
 `package.json` 用条件导出把类型与运行时分流：
 
@@ -206,7 +208,7 @@ CLI 以当前工作目录作为工作区，用于发现内容、配置和写入�
 
 | 路径 | 内容 | 可重建 |
 |---|---|---|
-| 建筑的 `output/` | PNG、结构或本地世界。报告通过 `--report` 按需生成 | 截图、结构和报告可重建 |
+| 建筑的 `output/`（配置 `outputRoot` 时为其下的分类目录） | PNG、结构或本地世界。报告通过 `--report` 按需生成 | 截图、结构和报告可重建 |
 | `artifacts/` | 历史交付和显式指定的输出 | 视文件内容而定 |
 | `cache/meshes/<id>/` | 每区块一个压缩打包二进制 + `index.json` 索引 | 是 |
 | `cache/generation/` | 建筑显式接入的生成阶段快照 | 是 |
@@ -220,7 +222,7 @@ CLI 以当前工作目录作为工作区，用于发现内容、配置和写入�
 - `build` 默认执行标准模型诊断、场景注册的构件检查与建筑 `check()`；`check` 是只生成与检查的入口。命令退出码、跳过检查及结构格式选项见 [CLI](cli.md)。公共检查算子在最终 `Structure` 上检查保护区、支撑、通行与水段契约，建筑特有规则留在建筑中。
 - 预览形状的盒体由 `shapes.ts` 定义；方块到模型的映射结合自动满方块判定、状态族规则与手写条目。覆盖情况用 `blocks --building <id> --report` 查询，不在文档固定数量。
 - Bedrock 墙状态由 `blocks/connections.ts` 在导出或写入前按邻居推导，仅相对两向连接的直段降低柱头。Java 编码器独立推导连接；当前墙的 `up` 按连接方向数量判断，详见 [Java 语义边界](java-world-export.md#语义边界)，不能假定两版规则完全相同。
-- 写入报告的 `placedBlocks` 是实际写入格数（含显式空气），`regionCells` 是包围盒体积。独立回读用于专项诊断：`registry verify` 检查编码器，世界逐格定位直接调用 sidecar；日常交付默认不回读。
+- 写入报告的 `placedBlocks` 是实际写入格数（含显式空气），`regionCells` 是包围盒体积。独立回读用于专项诊断：`registry verify` 检查编码器；已注册目标用 `diff` 比较、`export region` 导出区域，其他逐格定位直接调用 sidecar。追加已有 Bedrock 存档时按导入默认回读；其他日常交付默认不回读。
 - 模型检查、截图、编码与写入均不能替代客户端加载和玩家通行；按 [游戏验收](game-acceptance.md) 保存本次世界的证据。
 
 ## 测试布局

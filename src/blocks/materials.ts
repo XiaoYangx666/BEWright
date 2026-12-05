@@ -13,6 +13,7 @@ export type GeometryKind =
   | 'foliage'
   | 'plant'
   | 'glass'
+  | 'pane'
   | 'water'
   | 'bed'
   | 'bookshelf'
@@ -278,6 +279,7 @@ export function familyGeometry(b: RegistryBlock): GeometryKind | undefined {
   )
     return 'fence';
   if (b.name.endsWith('_carpet') && keys === '') return 'carpet';
+  if ((b.name === 'glass_pane' || b.name.endsWith('_stained_glass_pane')) && keys === '') return 'pane';
   if (/_leaves(_flowered)?$/.test(b.name)) return 'foliage';
   if ((b.name.endsWith('_slab') && b.name.includes('double')) || b.name.endsWith('_double_slab')) return 'cube';
   if (
@@ -323,7 +325,7 @@ const baseMaterials: Record<string, Material> = Object.fromEntries(
       Object.freeze({
         color: geometry === 'placeholder' ? PLACEHOLDER_COLOR : (old?.color ?? representativeColor(b.name)),
         geometry,
-        opacity: old?.opacity,
+        opacity: old?.opacity ?? (geometry === 'pane' ? 0.45 : undefined),
         colorSource: old
           ? 'curated'
           : geometry === 'placeholder'

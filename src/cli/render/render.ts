@@ -1,7 +1,7 @@
 import { createServer } from 'node:http';
 import { readFile, readdir, rename, rm, stat } from 'node:fs/promises';
 import { resolve, sep } from 'node:path';
-import { chromium } from 'playwright';
+import { launchHeadlessBrowser } from './browser.js';
 import { PROJECT_ROOT, atomicWrite, fileRecord } from '../../project/paths.js';
 import { meshChunkDecoderSource } from '../../mesh/cache.js';
 import type { Box, Vec3 } from '../../core/structure.js';
@@ -165,11 +165,7 @@ export async function renderScenes(options: RenderOptions): Promise<RenderResult
 
   let browser;
   try {
-    browser = await chromium.launch({
-      channel: options.browserChannel ?? process.env.BROWSER_CHANNEL ?? 'chrome',
-      headless: true,
-      args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'],
-    });
+    browser = await launchHeadlessBrowser({ browserChannel: options.browserChannel });
     const page = await browser.newPage({ viewport: { width, height }, deviceScaleFactor: 1 });
     const errors: string[] = [];
     page.on('pageerror', (error) => errors.push(error.message));
@@ -462,7 +458,7 @@ function browserScript(base: string, width: number, height: number, background: 
       if (scene.legend?.length) {
         const legend = document.createElement('div');
         legend.className = 'preview-label';
-        legend.style.cssText = 'position:absolute;bottom:20px;left:32px;right:32px;display:flex;gap:18px;flex-wrap:wrap;color:#25405a;font:15px Segoe UI,sans-serif';
+        legend.style.cssText = 'position:absolute;bottom:16px;left:24px;right:24px;display:flex;gap:14px;flex-wrap:wrap;color:#25405a;font:14px Segoe UI,sans-serif;background:rgba(234,240,244,0.82);padding:6px 10px;border-radius:6px';
         for (const entry of scene.legend) {
           const item = document.createElement('span');
           const swatch = document.createElement('i');

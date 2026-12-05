@@ -1,4 +1,4 @@
-import { contains, type Box, type Structure, type Vec3 } from '../core/structure.js';
+import { type Box, type Structure } from '../core/structure.js';
 import { collisionBoxes } from './traversal.js';
 import { isConstructedName } from './rules.js';
 
@@ -415,22 +415,4 @@ export class SurfaceQuery {
       }
     return count ? { min, max, count } : null;
   }
-}
-
-/** Convenience factory; buildings normally get one from the check context. */
-export function surfaceQuery(world: Structure, options?: SurfaceQueryOptions): SurfaceQuery {
-  return new SurfaceQuery(world, options);
-}
-
-/** Guard used by diagnostics: a region is inside the model when both corners are. */
-export function regionInBounds(bounds: Box, region: Box): boolean {
-  return contains(bounds, ...region.min) && contains(bounds, region.max[0] - 1, region.max[1] - 1, region.max[2] - 1);
-}
-
-export function regionVolume(region: Box): number {
-  return (region.max[0] - region.min[0]) * (region.max[1] - region.min[1]) * (region.max[2] - region.min[2]);
-}
-
-export function cellKey(position: Vec3): string {
-  return position.join(',');
 }

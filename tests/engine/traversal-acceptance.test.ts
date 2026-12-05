@@ -81,16 +81,11 @@ test('unsupported collision in the only bottleneck is unknown but cannot hide a 
   const bounds = box([-1, 0, -1], [6, 5, 3]);
   const start = zone(null, 0, 1, 0) as TraversalZone;
   const target = zone('far-end', 4, 1, 0) as TraversalTarget;
-  const door = b('wooden_door', {
-    door_hinge_bit: false,
-    'minecraft:cardinal_direction': 'south',
-    open_bit: false,
-    upper_block_bit: false,
-  });
-  const bottleneck = corridor(false); bottleneck.set(2, 1, 0, door);
+  const unknownBlock = b('chest');
+  const bottleneck = corridor(false); bottleneck.set(2, 1, 0, unknownBlock);
   assert.equal(status(bottleneck, bounds, start, target).status, 'unknown');
 
-  const bypass = corridor(true); bypass.set(2, 1, 0, door);
+  const bypass = corridor(true); bypass.set(2, 1, 0, unknownBlock);
   const route = status(bypass, bounds, start, target);
   assert.equal(route.status, 'reachable');
   assert.ok(route.path?.some(([, , z]) => z > 1), 'known success must be a supported route around the unknown cell');
@@ -103,12 +98,7 @@ test('collision support preserves model semantics independently of preview trans
     assert.equal(support.kind, 'supported');
     assert.deepEqual(support.kind === 'supported' ? support.boxes : [], [[0, 0, 0, 1, 1, 1]]);
   }
-  assert.equal(collisionBoxes(b('wooden_door', {
-    door_hinge_bit: false,
-    'minecraft:cardinal_direction': 'south',
-    open_bit: false,
-    upper_block_bit: false,
-  })).kind, 'unknown');
+  assert.equal(collisionBoxes(b('chest')).kind, 'unknown');
 });
 
 test('common building blocks resolve to supported collision instead of poisoning routes', () => {

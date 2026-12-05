@@ -102,5 +102,6 @@ export async function exportCommand(argv: string[]) {
     console.log(JSON.stringify({ ...result.report, output: result.structureFile ?? result.artifactDir }, null, 2));
     return;
   }
+  if (result.exportNotice) console.error(`warning: ${result.exportNotice}`);
   console.log(result.structureFile ?? result.artifactDir);
 }

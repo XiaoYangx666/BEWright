@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, rm, stat } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
-import { inverseTransformPosition, transform, transformBox } from '../../authoring/transform.js';
+import { inverseTransformPosition, transform } from '../../authoring/transform.js';
 import type { ContentOptions } from '../../content/discover.js';
 import { prepareModel } from '../../content/model.js';
 import { composeWorldLayout, readWorldLayout } from '../../content/world-layout.js';

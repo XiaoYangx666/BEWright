@@ -25,7 +25,8 @@ export function contains(box: Box, x: number, y: number, z: number) {
 type Chunk = { origin: Vec3; cells: Uint16Array };
 
 export class Structure {
-  // Global palette in the POC. Production: chunk-local palette with uniform/packed modes.
+  // Global palette shared by every chunk. The dense export path builds a
+  // single-buffer structure, so very large regions go through tiles instead.
   readonly palette: (State | null)[] = [null];
   readonly chunks = new Map<string, Chunk>();
   /** Column key `cx,cz` -> chunk Y indices present there; keeps `touched()` cheap. */
@@ -124,7 +125,7 @@ export class Structure {
       if (frozen) this.frozenIds.set(state, existing);
       return existing;
     }
-    if (this.palette.length >= 65536) throw new Error('POC palette limit; production must upgrade index width');
+    if (this.palette.length >= 65536) throw new Error('Palette limit reached: cell indices are Uint16');
     const id = this.palette.length;
     this.palette.push(block(state.name, Object.fromEntries(entries)));
     this.ids.set(key, id);
