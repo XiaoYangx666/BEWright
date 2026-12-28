@@ -272,6 +272,8 @@ export async function inspectWorldRegionMetadata(
   dimension = 0,
 ): Promise<RegionSidecarInspection> {
   assertBox(region);
+  if (!Number.isInteger(dimension) || ![0, 1, 2].includes(dimension))
+    throw new Error('dimension must be 0 (Overworld), 1 (Nether), or 2 (End)');
   const path = await validateWorldDirectory(world);
   const size: Vec3 = [
     region.max[0] - region.min[0],
@@ -310,10 +312,11 @@ export async function inspectWorldRegion(
   world: string,
   region: Box,
   options: { dimension?: number } = {},
-): Promise<{ report: RegionInspectionReport; svg: string }> {
+): Promise<{ report: RegionInspectionReport; svg: string; blocks: Structure }> {
   assertBox(region);
   const dimension = options.dimension ?? 0;
-  if (![0, 1, 2].includes(dimension)) throw new Error('dimension must be 0 (Overworld), 1 (Nether), or 2 (End)');
+  if (!Number.isInteger(dimension) || ![0, 1, 2].includes(dimension))
+    throw new Error('dimension must be 0 (Overworld), 1 (Nether), or 2 (End)');
   const [minY, maxY] = DIMENSION_Y[dimension]!;
   if (region.min[1] < minY || region.max[1] > maxY)
     throw new Error(`Region Y range must fit dimension ${dimension} (${minY}..${maxY - 1})`);
@@ -329,7 +332,7 @@ export async function inspectWorldRegion(
     );
   const path = await validateWorldDirectory(world);
   const [blocks, metadata] = await Promise.all([
-    readWorldBlocks(path, [region]),
+    readWorldBlocks(path, [region], dimension),
     inspectWorldRegionMetadata(path, region, dimension),
   ]);
 
@@ -376,5 +379,6 @@ export async function inspectWorldRegion(
     recordCounts: metadata.recordCounts,
   };
   const svg = renderRegionTopSvg(blocks, region, report.markers);
-  return { report, svg };
+  // In-memory world-coordinate model for previews/views; never serialized into `report`.
+  return { report, svg, blocks };
 }

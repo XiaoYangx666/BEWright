@@ -396,18 +396,22 @@ fn usage() -> ! {
 fn main() {
     let args: Vec<_> = env::args().skip(1).collect();
     let world_path = PathBuf::from(value(&args, "--world"));
-    let dimension = match args
-        .iter()
-        .position(|arg| arg == "--dimension")
-        .map(|_| number(&args, "--dimension"))
-        .unwrap_or(0)
-    {
-        0 => Dimension::Overworld,
-        1 => Dimension::Nether,
-        2 => Dimension::End,
-        id => Dimension::Unknown(id),
+    let dimension_id = if args.iter().any(|arg| arg == "--dimension") {
+        number(&args, "--dimension")
+    } else {
+        0
     };
     let result = (|| -> bedrock_world::Result<()> {
+        let dimension = match dimension_id {
+            0 => Dimension::Overworld,
+            1 => Dimension::Nether,
+            2 => Dimension::End,
+            id => {
+                return Err(BedrockWorldError::Validation(format!(
+                    "unsupported dimension {id}; expected 0 (Overworld), 1 (Nether), or 2 (End)"
+                )));
+            }
+        };
         let world = BedrockWorld::open_blocking(&world_path, OpenOptions::default())?;
         if args.iter().any(|arg| arg == "--blocks-stdin") {
             let mut out = io::BufWriter::new(io::stdout().lock());

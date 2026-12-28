@@ -1,5 +1,6 @@
 export { exportMcstructure } from './mcstructure.js';
 export { inspectWorldRegion, inspectWorldRegionMetadata, renderRegionTopSvg } from './region.js';
+export { renderRegionViews } from './views.js';
 export { applyLocalEdit, parseLocalEditSpec, planLocalEdit, readLocalEditSpec } from './local-edit.js';
 export type {
   LocalEditSpec,

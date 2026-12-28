@@ -79,7 +79,9 @@ function loadFrame(blocks: Structure, bounds: Box, frame: Buffer) {
 }
 
 /** Read primary blocks directly from the sidecar. World air stays implicit. */
-export async function readWorldBlocks(world: string, regions: readonly Box[]) {
+export async function readWorldBlocks(world: string, regions: readonly Box[], dimension = 0) {
+  if (!Number.isInteger(dimension) || ![0, 1, 2].includes(dimension))
+    throw new Error('dimension must be 0 (Overworld), 1 (Nether), or 2 (End)');
   const blocks = new Structure(false);
   if (regions.length === 0) return blocks;
   const binary = requireSidecar('blockwright-world-export');
@@ -89,7 +91,7 @@ export async function readWorldBlocks(world: string, regions: readonly Box[]) {
   try {
     await runSidecar(
       binary,
-      ['--world', path, '--blocks-stdin'],
+      ['--world', path, '--blocks-stdin', '--dimension', String(dimension)],
       Buffer.from(JSON.stringify(tiles)),
       async (stdout) => {
         for await (const frame of readFrames(stdout)) {

@@ -13,7 +13,8 @@ Agent 从根目录 [AGENTS.md](../AGENTS.md) 开始，再按任务读取。本�
 | [开始创作](authoring-guide.md) | 一页上手 `createScene`、高频签名、坐标/状态坑与最短命令闭环 |
 | [架构](architecture.md) | 行为属于哪个模块，应定位哪些实现与测试？ |
 | [放置计划导出](placement-plan.md) | `compilePlacementPlan` 的版本化 JSON 契约与合并规则 |
-| [已有世界区域只读检查](region-inspection.md) | `inspect region` 的区域提取、俯视 SVG 与特殊/不支持数据标记 |
+| [已有世界区域只读检查](region-inspection.md) | `inspect region` 的区域提取、俯视 SVG、三视图与特殊/不支持数据标记 |
+| [通用区域三视图](region-views.md) | 任意模型的等距、去顶内部与立面切片 PNG 渲染、坐标与颜色约定 |
 | [已有世界局部修改](local-edit.md) | `edit region` 的规格、dry-run、新副本修改、回读验证与幂等 |
 | [Java 导出](java-world-export.md) | 新世界输出路径、坐标与版本边界是什么？ |
 | [游戏验收](game-acceptance.md) | 怎样记录实际加载、外观和通行结果？ |

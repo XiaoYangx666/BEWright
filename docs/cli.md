@@ -354,10 +354,11 @@ bewright export region dev --min '100,-60,200' --max '120,-40,220' --output arti
 
 ### 只读检查任意已有世界区域
 
-不需要注册部署目标时，用 `inspect region` 直接读取已有 Bedrock 存档中的一个小区域，输出 `report.json` 和俯视 `top.svg`。参数使用半开世界坐标 `--min X,Y,Z --max X,Y,Z`，`--dimension` 支持 `0|1|2`，`--output DIR` 不能位于世界目录内或已存在。报告会标记实体、方块实体、待定刻、副层与无法解析的记录，并明确声明结果不是无损写回来源。详见[区域只读检查](region-inspection.md)。
+不需要注册部署目标时，用 `inspect region` 直接读取已有 Bedrock 存档中的一个小区域，输出 `report.json` 和俯视 `top.svg`。参数使用半开世界坐标 `--min X,Y,Z --max X,Y,Z`，`--dimension` 支持 `0|1|2`，`--output DIR` 不能位于世界目录内或已存在。报告会标记实体、方块实体、待定刻、副层与无法解析的记录，并明确声明结果不是无损写回来源。加 `--views` 会额外写出等距、去顶内部和立面切片三张 PNG，可用 `--cut-y Y` 与 `--section-z Z` 选择切面坐标。详见[区域只读检查](region-inspection.md)与[通用区域三视图](region-views.md)。
 
 ```powershell
 bewright inspect region --world /path/to/world --min 436,-4,436 --max 452,20,452 --output artifacts/spawn
+bewright inspect region --world /path/to/world --min 436,-4,436 --max 452,20,452 --output artifacts/spawn-views --views --cut-y 8 --section-z 444
 ```
 
 ### 对已有世界副本执行局部修改

@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { lstat, mkdir, mkdtemp, readFile, rm, symlink } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
@@ -9,6 +10,7 @@ import { minecraftBlock } from '../../src/blocks/registry.js';
 import { sidecarBinary } from '../../src/project/sidecar.js';
 import { createBedrockWorld } from '../../src/targets/bedrock/create.js';
 import { inspectWorldRegion, renderRegionTopSvg } from '../../src/targets/bedrock/region.js';
+import { readWorldBlocks } from '../../src/targets/bedrock/readback.js';
 import { writeStructureToWorld } from '../../src/targets/bedrock/world.js';
 
 test('top-down preview picks the highest block, states bounds and marks special data', () => {
@@ -41,6 +43,10 @@ test('top-down preview picks the highest block, states bounds and marks special 
 test('region inspection rejects invalid dimensions and oversized requests', async () => {
   await assert.rejects(
     () => inspectWorldRegion('/nonexistent-world', { min: [0, 0, 0], max: [1, 1, 1] }, { dimension: 3 }),
+    /dimension must be/,
+  );
+  await assert.rejects(
+    () => readWorldBlocks('/nonexistent-world', [{ min: [0, 0, 0], max: [1, 1, 1] }], 3),
     /dimension must be/,
   );
   await assert.rejects(
@@ -189,4 +195,68 @@ test('inspect region writes a read-only report and SVG for an isolated world', {
       ]),
     /outside/,
   );
+});
+
+test('region inspection reads the requested dimension and returns world-coordinate blocks', { skip: !hasSidecars }, async (t) => {
+  await mkdir(resolve('cache'), { recursive: true });
+  const root = await mkdtemp(join(resolve('cache'), 'region-dimension-test-'));
+  const previousBin = process.env.BLOCKWRIGHT_BIN_DIR;
+  process.env.BLOCKWRIGHT_BIN_DIR = dirname(sidecarBinary('blockwright-world'));
+  t.after(async () => {
+    if (previousBin === undefined) delete process.env.BLOCKWRIGHT_BIN_DIR;
+    else process.env.BLOCKWRIGHT_BIN_DIR = previousBin;
+    await rm(root, { recursive: true, force: true });
+  });
+
+  const created = await createBedrockWorld({
+    parentDir: root,
+    name: 'Region dimension fixture',
+    folderName: 'world',
+    spawn: [0, 0, 0],
+    seed: 1,
+  });
+  const region = { min: [32, 10, 32] as [number, number, number], max: [34, 11, 33] as [number, number, number] };
+  const model = (name: string) => {
+    const structure = new Structure(false);
+    structure.set(32, 10, 32, minecraftBlock(name));
+    return structure;
+  };
+  const expected: [number, string][] = [
+    [0, 'minecraft:gold_block'],
+    [1, 'minecraft:emerald_block'],
+    [2, 'minecraft:diamond_block'],
+  ];
+  for (const [dimension, name] of expected) {
+    await writeStructureToWorld(model(name), region, {
+      world: created.world,
+      position: region.min,
+      backup: false,
+      skipEmptyChunks: true,
+      dimension,
+    });
+  }
+
+  for (const [dimension, name] of expected) {
+    const result = await inspectWorldRegion(created.world, region, { dimension });
+    assert.equal(result.report.dimension, dimension);
+    assert.ok(result.blocks instanceof Structure);
+    assert.equal(result.blocks.get(32, 10, 32)?.name, name);
+    const other = expected.find(([id]) => id !== dimension)![1];
+    assert.notEqual(result.blocks.get(32, 10, 32)?.name, other);
+    assert.deepEqual(
+      result.report.blocks.palette.map((entry) => entry.name),
+      [name],
+    );
+    assert.equal('chunks' in result.report.blocks, false);
+    assert.equal(JSON.parse(JSON.stringify(result.report)).dimension, dimension);
+    assert.equal((await readWorldBlocks(created.world, [region], dimension)).get(32, 10, 32)?.name, name);
+  }
+
+  const unsupported = spawnSync(
+    sidecarBinary('blockwright-world-export'),
+    ['--world', created.world, '--blocks-stdin', '--dimension', '3'],
+    { input: '[]', encoding: 'utf8', windowsHide: true },
+  );
+  assert.notEqual(unsupported.status, 0);
+  assert.match(unsupported.stderr, /unsupported dimension 3/);
 });
