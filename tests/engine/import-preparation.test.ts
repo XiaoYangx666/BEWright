@@ -58,8 +58,11 @@ export default defineBuilding({ id: '${id}', name: 'Preparation fixture',
     await assert.rejects(() => importCommand([...local, '--folder', '..']), /Invalid world folder name/);
     const file = join(root, 'fixture.mcstructure');
     await writeFile(file, 'file placement must validate alignment without parsing');
+    const fileArgs = ['--file', file, '--worlds-dir', join(root, 'worlds'), '--origin', '1,64,0'];
+    await importCommand([...fileArgs, '--dry-run']);
+    assert.deepEqual(JSON.parse(printed.at(-1)!).origin, [1, 64, 0]);
     await assert.rejects(
-      () => importCommand(['--file', file, '--worlds-dir', join(root, 'worlds'), '--origin', '1,64,0']),
+      () => importCommand([...fileArgs, '--rotation', '90']),
       /multiples of 16/,
     );
     assert.deepEqual((await readdir(root)).sort(), [id, 'fixture.mcstructure'].sort());

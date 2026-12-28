@@ -182,7 +182,7 @@ export async function importCommand(argv: string[]) {
     }
   }
   for (const placement of placements)
-    if (placement.position[0] % 16 !== 0 || placement.position[2] % 16 !== 0)
+    if ((!placement.file || rotation !== 0) && (placement.position[0] % 16 !== 0 || placement.position[2] % 16 !== 0))
       throw new Error(`Placement anchor must keep world x/z on multiples of 16: ${placement.position}`);
 
   // Prepare once before creating a new world. Dry runs retain their planning-only

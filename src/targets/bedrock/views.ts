@@ -1,5 +1,6 @@
 import { deflateSync } from 'node:zlib';
-import { assertBox, Structure, type Box, type Vec3 } from '../../core/structure.js';
+import { minecraftBlock } from '../../blocks/registry.js';
+import { assertBox, block, Structure, type Box, type State, type Vec3 } from '../../core/structure.js';
 import { mesh } from '../../mesh/mesher.js';
 import { planPreviewCamera } from '../../preview/camera.js';
 
@@ -132,6 +133,92 @@ type Triangle = {
   depth: number;
 };
 
+type PreviewNormalization = {
+  readonly state: State;
+  readonly aliased: boolean;
+  readonly hadCorner: boolean;
+  readonly cornerValue: string | undefined;
+  readonly convertedBoolean: boolean;
+};
+
+/** Preview-only compatibility for newer Bedrock saves; never mutates source states. */
+function normalizePreviewState(original: State): PreviewNormalization {
+  let name = original.name;
+  let aliased = false;
+  if (name === 'minecraft:iron_chain') {
+    name = 'minecraft:chain';
+    aliased = true;
+  }
+  const states = { ...original.states };
+  let hadCorner = false;
+  let cornerValue: string | undefined;
+  if (name.endsWith('_stairs') && Object.hasOwn(states, 'minecraft:corner')) {
+    hadCorner = true;
+    cornerValue = String(states['minecraft:corner']);
+    delete states['minecraft:corner'];
+  }
+  const defaults = minecraftBlock(name).states;
+  let convertedBoolean = false;
+  for (const [key, value] of Object.entries(states)) {
+    if (typeof defaults[key] === 'boolean' && (value === 0 || value === 1)) {
+      states[key] = value === 1;
+      convertedBoolean = true;
+    }
+  }
+  return {
+    state: block(name, states),
+    aliased,
+    hadCorner,
+    cornerValue,
+    convertedBoolean,
+  };
+}
+
+function buildPreviewWorld(blocks: Structure, region: Box) {
+  const world = new Structure(false);
+  const normalized = new Map<number, PreviewNormalization & { readonly targetId: number; cells: number }>();
+  blocks.forEach((x, y, z, id) => {
+    let entry = normalized.get(id);
+    if (!entry) {
+      const original = blocks.palette[id];
+      if (!original) throw new Error(`Missing palette state ${id}`);
+      const result = normalizePreviewState(original);
+      entry = { ...result, targetId: world.intern(result.state), cells: 0 };
+      normalized.set(id, entry);
+    }
+    world.setId(x, y, z, entry.targetId);
+    entry.cells++;
+  }, region);
+
+  let aliasCells = 0;
+  let cornerCells = 0;
+  let booleanCells = 0;
+  const cornerValues = new Set<string>();
+  for (const entry of normalized.values()) {
+    if (entry.aliased) aliasCells += entry.cells;
+    if (entry.hadCorner) {
+      cornerCells += entry.cells;
+      if (entry.cornerValue !== undefined) cornerValues.add(entry.cornerValue);
+    }
+    if (entry.convertedBoolean) booleanCells += entry.cells;
+  }
+  const warnings: string[] = [];
+  if (cornerCells > 0)
+    warnings.push(
+      `approximate stair corner rendering (ignored minecraft:corner values ${[...cornerValues].sort().join(', ')}; ${cornerCells} cell(s))`,
+    );
+  if (aliasCells > 0) warnings.push(`aliased minecraft:iron_chain -> minecraft:chain (${aliasCells} cell(s))`);
+  if (booleanCells > 0)
+    warnings.push(`normalized numeric byte booleans using registry field types (${booleanCells} cell(s))`);
+  return {
+    world,
+    warning:
+      warnings.length > 0
+        ? `[region-views] preview-only compatibility: ${warnings.join('; ')}. Original structure and report are unchanged; strict writes still reject these states.`
+        : undefined,
+  };
+}
+
 function renderStructurePng(world: Structure, region: Box, direction: Vec3): Buffer {
   const width = VIEW_WIDTH;
   const height = VIEW_HEIGHT;
@@ -261,10 +348,12 @@ export function renderRegionViews(blocks: Structure, region: Box, options: Regio
   if (sectionZ < region.min[2] || sectionZ >= region.max[2])
     throw new Error(`sectionZ ${sectionZ} must be inside region Z ${region.min[2]}..${region.max[2] - 1}`);
 
-  const iso = renderStructurePng(blocks, region, [1, 0.85, 1]);
-  const cutWorld = filterStructure(blocks, region, (_x, y) => y <= cutY);
+  const preview = buildPreviewWorld(blocks, region);
+  const iso = renderStructurePng(preview.world, region, [1, 0.85, 1]);
+  const cutWorld = filterStructure(preview.world, region, (_x, y) => y <= cutY);
   const cut = renderStructurePng(cutWorld, region, [1, 0.85, 1]);
-  const sectionWorld = filterStructure(blocks, region, (_x, _y, z) => z === sectionZ);
+  const sectionWorld = filterStructure(preview.world, region, (_x, _y, z) => z === sectionZ);
   const section = renderStructurePng(sectionWorld, region, [0, 0, 1]);
+  if (preview.warning) console.warn(preview.warning);
   return { iso, cut, section };
 }

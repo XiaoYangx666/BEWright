@@ -26,7 +26,7 @@ test('world writer validates Bedrock world records before mutation', async () =>
   } finally { await rm(root, { recursive: true, force: true }); }
 });
 
-test('world writer rejects an unaligned placement before creating a backup', async () => {
+test('world writer rejects an invalid unaligned structure before creating a backup', async () => {
   const parent = await mkdtemp(join(tmpdir(), 'blockwright-world-'));
   const world = join(parent, 'world');
   try {
@@ -35,7 +35,10 @@ test('world writer rejects an unaligned placement before creating a backup', asy
     await writeFile(join(world, 'db', 'CURRENT'), 'MANIFEST-000001\n');
     const structure = join(parent, 'sample.mcstructure');
     await writeFile(structure, 'fixture');
-    await assert.rejects(() => placeStructureInWorld({ world, structure, position: [1, 64, 0], binary: defaultWorldWriterBinary() }), /multiples of 16/);
+    await assert.rejects(
+      () => placeStructureInWorld({ world, structure, position: [1, 64, 0], binary: defaultWorldWriterBinary() }),
+      /Invalid mcstructure|mcstructure NBT/i,
+    );
     const entries = await import('node:fs/promises').then(fs => fs.readdir(parent));
     assert.deepEqual(entries.sort(), ['sample.mcstructure', 'world']);
   } finally { await rm(parent, { recursive: true, force: true }); }

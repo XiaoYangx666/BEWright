@@ -7,6 +7,7 @@ import { assertBox, contains, type Box, type State, Structure } from '../../core
 import { validateBlockState } from '../../blocks/registry.js';
 import { requireSidecar, runSidecarJson, sidecarBinary } from '../../project/sidecar.js';
 import { blockIndexLayers } from './mcstructure.js';
+import { preparePlainV1Structure } from './plain-structure.js';
 export { cargoExecutable } from '../../project/sidecar.js';
 
 export type WorldPlacement = {
@@ -408,6 +409,16 @@ export async function placeStructureInWorld(options: WorldPlacement): Promise<Wo
   const world = await validateWorldDirectory(options.world);
   const structure = resolve(options.structure);
   await requireFile(structure, 'Structure file');
+  const aligned = options.position[0] % 16 === 0 && options.position[2] % 16 === 0;
+  if (!aligned) {
+    if ((options.rotation ?? 0) !== 0 || options.mirrorX || options.mirrorZ)
+      throw new Error('Unaligned x/z placement only supports unrotated, unmirrored structures');
+    const bytes = await readFile(structure);
+    const prepared = preparePlainV1Structure(bytes, options.position);
+    return placeDirectStructureInWorld(prepared.structure, prepared.region, {
+      ...options, position: prepared.writerOrigin,
+    });
+  }
   assertAligned(options);
   const binary = worldWriterBinary(options.binary);
   const backupPath = options.backup === false ? undefined : await backupWorld(world, options.backupDir);

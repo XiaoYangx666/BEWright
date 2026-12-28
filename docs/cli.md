@@ -257,7 +257,7 @@ node ./node_modules/bewright/dist/cli/index.js import ../my-arch --local
 | `--worlds-dir DIR` | 新世界所在的根目录：Bedrock 为 `minecraftWorlds`，Java 为 `saves` |
 | `--new-world NAME` | 新世界显示名 |
 | `--folder NAME` | 新世界文件夹名 |
-| `--origin x,y,z` | Bedrock 放置原点。默认 `0,64,0`，使用 `--local` 时默认 `0,-60,0`。x/z 必须为 16 的倍数 |
+| `--origin x,y,z` | Bedrock 放置原点。默认 `0,64,0`，使用 `--local` 时默认 `0,-60,0`。未旋转的普通单层 v1 `--file` 支持非区块对齐的整数原点；含实体、方块位置数据或额外层的文件，以及旋转或直接建模导入，仍须 x/z 按 16 对齐 |
 | `--seed N` | 新世界种子；单建筑 Bedrock/Java 新建世界使用，清单模式缺省取清单的 `seed` |
 | `--spawn x,y,z` | 新世界出生点。Java 默认取建筑声明。Bedrock `--local` 在未旋转且有可用的建筑出生点时换算坐标，否则在平地上从原点向西两格出生。Bedrock 其他模式默认 `0,-60,0` |
 | `--rotation 0\|90\|180\|270` / `--dimension 0\|1\|2` | Bedrock 放置旋转与目标维度；镜像仅公共写入 API 支持，CLI 无 `--mirror` |

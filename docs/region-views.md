@@ -40,6 +40,16 @@ renderRegionViews(
 - 半透明方块（玻璃、水等）在独立通道中按由远到近的顺序与不透明像素做 alpha 混合，不会遮挡后方实体。
 - 视角与尺寸完全由 `region` 决定，因此同一模型在任意世界坐标平移后渲染结果一致。
 
+## 真实存档预览兼容
+
+部分较新 Bedrock 存档的状态比 BEWright 固定注册表宽松，`renderRegionViews` 只在**内存预览副本**上做以下兼容，原始 `Structure`、世界和 `report.json` 均不修改：
+
+- 按注册表字段类型，把布尔字段的数字 `0`/`1` 转为 `false`/`true`（例如楼梯 `upside_down_bit`、灯笼 `hanging`、树叶 `persistent_bit`/`update_bit`）；只转换注册表声明为布尔的字段，其他数字或未知字段不猜测。
+- 楼梯额外的 `minecraft:corner`（含 `inner_left`/`inner_right` 等）会从预览副本移除，缺失的转角按近似直楼梯渲染，并在 stderr 输出一次明确提示。
+- 新名字 `minecraft:iron_chain` 在预览副本中映射为已注册的 `minecraft:chain` 别名，同样在提示中说明。
+
+这些兼容不改变严格写入路径和状态校验：其他未知方块、额外状态、非法状态值仍会照常报错，不会被吞掉或替换成空气。发生兼容转换时才输出形如 `[region-views] preview-only compatibility: ...` 的 warning，汇总转角近似、别名与数值布尔归一化的格数。
+
 ## 实现说明
 
 - 只读：不写世界、不调用 sidecar 写入、不依赖 Playwright 浏览器或大型图形框架。
@@ -48,7 +58,7 @@ renderRegionViews(
 
 ## 测试
 
-`tests/engine/region-views.test.ts` 覆盖：PNG 头/尺寸与解码后非空且含多种可读颜色、去顶与预先删除屋顶结果一致、立面切片仅等于目标 Z 平面、默认参数与非法参数报错、世界坐标平移不变性、半透明方块渲染。
+`tests/engine/region-views.test.ts` 覆盖：PNG 头/尺寸与解码后非空且含多种可读颜色、去顶与预先删除屋顶结果一致、立面切片仅等于目标 Z 平面、默认参数与非法参数报错、世界坐标平移不变性、半透明方块渲染，以及预览副本兼容与不吞掉其他不支持状态。
 
 ```sh
 bun test tests/engine/region-views.test.ts

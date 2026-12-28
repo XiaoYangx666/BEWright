@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { inflateSync } from 'node:zlib';
 import test from 'node:test';
+import { validateBlockState } from '../../src/blocks/registry.js';
 import { block, Structure, type Box, type Vec3 } from '../../src/core/structure.js';
 import { renderRegionViews } from '../../src/targets/bedrock/views.js';
 
@@ -150,5 +151,72 @@ test('translucent blocks render without hiding the rest of the scene', () => {
     const decoded = decodePng(png);
     assert.equal(decoded.width, 960);
     assert.equal(decoded.height, 720);
+  }
+});
+
+test('preview-only compatibility handles newer byte booleans, stair corners and iron_chain alias', () => {
+  const world = new Structure();
+  const stairs = block('stone_brick_stairs', {
+    'minecraft:corner': 'inner_right',
+    upside_down_bit: 0,
+    weirdo_direction: 2,
+  });
+  const chain = block('iron_chain', { pillar_axis: 'y' });
+  const lantern = block('lantern', { hanging: 1 });
+  const leaves = block('oak_leaves', { persistent_bit: 1, update_bit: 0 });
+  world.set(0, 0, 0, stairs);
+  world.set(1, 0, 0, chain);
+  world.set(2, 0, 0, lantern);
+  world.set(3, 0, 0, leaves);
+  world.set(0, 1, 0, block('stone'));
+  assert.throws(() => validateBlockState(stairs), /Invalid Bedrock state/);
+  assert.throws(() => validateBlockState(chain), /Unknown Bedrock/);
+
+  const region: Box = { min: [0, 0, 0], max: [4, 3, 2] };
+  const warnings: string[] = [];
+  const previousWarn = console.warn;
+  console.warn = (...args: unknown[]) => warnings.push(args.join(' '));
+  let views: ReturnType<typeof renderRegionViews>;
+  try {
+    views = renderRegionViews(world, region, { cutY: 1, sectionZ: 0 });
+  } finally {
+    console.warn = previousWarn;
+  }
+  for (const png of Object.values(views)) {
+    assert.equal(decodePng(png).width, 960);
+  }
+  const warning = warnings.join('\n');
+  assert.match(warning, /preview-only compatibility/);
+  assert.match(warning, /minecraft:corner/);
+  assert.match(warning, /inner_right/);
+  assert.match(warning, /minecraft:iron_chain -> minecraft:chain/);
+  // The input model and strict state validation remain untouched.
+  assert.equal(world.get(0, 0, 0)?.states['minecraft:corner'], 'inner_right');
+  assert.equal(world.get(0, 0, 0)?.states.upside_down_bit, 0);
+  assert.equal(world.get(1, 0, 0)?.name, 'minecraft:iron_chain');
+  assert.equal(world.get(2, 0, 0)?.states.hanging, 1);
+  assert.throws(() => validateBlockState(world.get(0, 0, 0)!), /Invalid Bedrock state/);
+});
+
+test('preview compatibility does not swallow other unsupported states', () => {
+  const world = new Structure();
+  world.set(
+    0,
+    0,
+    0,
+    block('stone_brick_stairs', {
+      'minecraft:corner': 'inner_right',
+      upside_down_bit: 0,
+      weirdo_direction: 2,
+      'minecraft:extra': true,
+    }),
+  );
+  const region: Box = { min: [0, 0, 0], max: [2, 2, 2] };
+  const previousWarn = console.warn;
+  console.warn = () => {};
+  try {
+    assert.throws(() => renderRegionViews(world, region), /Invalid Bedrock state/);
+  } finally {
+    console.warn = previousWarn;
   }
 });
