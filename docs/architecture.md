@@ -20,6 +20,7 @@ src/                          工具本体（可独立发布）
 ├── targets/                  导出与写入目标
 │   ├── bedrock/              mcstructure.ts（NBT 导出）、world.ts（直接写入）、create.ts（新建世界）
 │   │                         deployment.ts（差量部署）、readback.ts（区域回读）、preserve.ts（存档保留对比）
+│   │                         region.ts（只读区域检查/预览）、local-edit.ts（源只读、新副本受检局部修改）
 │   └── java/                 world.ts（Anvil 导出封装）、blocks.ts（Bedrock→Java 状态转换）
 ├── authoring/                建筑编写辅助（通用机制层）
 │   ├── scene.ts              createScene 组合入口，共享模型、地表、保护与原子构件

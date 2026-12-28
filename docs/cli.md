@@ -360,6 +360,15 @@ bewright export region dev --min '100,-60,200' --max '120,-40,220' --output arti
 bewright inspect region --world /path/to/world --min 436,-4,436 --max 452,20,452 --output artifacts/spawn
 ```
 
+### 对已有世界副本执行局部修改
+
+`edit region` 从只读源存档生成一个明确的新副本，并在写入前检查预期方块与特殊数据。默认 dry-run 只打印差异，不复制也不写入；`--apply` 后才复制到新目录、写入并回读验证改动、邻近/保护区和源存档不变；已应用的格重放为无操作。规格和完整示例见[已有世界局部修改](local-edit.md)。
+
+```powershell
+bewright edit region --source /path/to/source --output /path/to/new-copy --spec edit.json --json
+bewright edit region --source /path/to/source --output /path/to/new-copy --spec edit.json --apply --json
+```
+
 ## `bewright pack --layout FILE`
 
 从地图清单生成可编辑的源码 ZIP。包内的 `layout.json` 保留位置、旋转、参数、出生点和种子，并使用相对于包根的建筑路径。`source/` 保留建筑目录、目录内的资源，以及入口递归引用的本地 ESM 模块路径。`README.md` 给出重建命令。

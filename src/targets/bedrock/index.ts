@@ -1,5 +1,15 @@
 export { exportMcstructure } from './mcstructure.js';
 export { inspectWorldRegion, inspectWorldRegionMetadata, renderRegionTopSvg } from './region.js';
+export { applyLocalEdit, parseLocalEditSpec, planLocalEdit, readLocalEditSpec } from './local-edit.js';
+export type {
+  LocalEditSpec,
+  LocalEditState,
+  LocalEditChangeSpec,
+  NormalizedLocalEditState,
+  NormalizedLocalEditSpec,
+  LocalEditPlan,
+  LocalEditReport,
+} from './local-edit.js';
 export type {
   RegionEntityMarker,
   RegionBlockEntityMarker,
