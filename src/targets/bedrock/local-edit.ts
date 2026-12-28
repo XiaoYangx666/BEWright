@@ -5,9 +5,12 @@ import { isDeepStrictEqual } from 'node:util';
 import { validateBlockState } from '../../blocks/registry.js';
 import { AIR, assertBox, block, contains, Structure, type Box, type State, type Vec3 } from '../../core/structure.js';
 import { CACHE_ROOT, within } from '../../project/paths.js';
+import { equalLocalEditState, forEachModelDifference, localEditStateKey } from './model-diff.js';
 import { readWorldBlocks } from './readback.js';
 import { inspectWorldRegionMetadata, type RegionSidecarInspection } from './region.js';
 import { directStructureStream, validateDirectStructure, validateWorldDirectory, writeStructureToWorld } from './world.js';
+
+export { localEditStateKey as stateKey };
 
 export type LocalEditState = {
   name: string;
@@ -97,7 +100,6 @@ export type LocalEditReport = LocalEditPlan & {
 };
 
 const compareText = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
-const stateKeys = new WeakMap<State, string>();
 
 function normalizeState(state: State, label: string): NormalizedLocalEditState {
   const entries = Object.entries(state.states).sort(([a], [b]) => compareText(a, b));
@@ -201,22 +203,6 @@ export function parseLocalEditSpec(input: unknown): NormalizedLocalEditSpec {
 export async function readLocalEditSpec(path: string): Promise<NormalizedLocalEditSpec> {
   const raw: unknown = JSON.parse((await readFile(path, 'utf8')).replace(/^\uFEFF/, ''));
   return parseLocalEditSpec(raw);
-}
-
-export function stateKey(state: State | null | undefined): string {
-  if (!state) return stateKey(AIR);
-  const cached = stateKeys.get(state);
-  if (cached !== undefined) return cached;
-  const sorted = Object.entries(state.states)
-    .map(([key, value]) => [key, typeof value === 'boolean' ? Number(value) : value] as const)
-    .sort(([a], [b]) => compareText(a, b));
-  const result = JSON.stringify([state.name, sorted]);
-  stateKeys.set(state, result);
-  return result;
-}
-
-function equalState(a: State | null | undefined, b: State | null | undefined) {
-  return stateKey(a) === stateKey(b);
 }
 
 function stateFromBlocks(blocks: Structure, position: Vec3): State {
@@ -364,15 +350,15 @@ async function prepareLocalEdit(
   let alreadyApplied = 0;
   for (const change of spec.changes) {
     const before = stateFromBlocks(beforeBlocks, change.position);
-    if (equalState(before, change.set)) {
+    if (equalLocalEditState(before, change.set)) {
       alreadyApplied++;
       preparedChanges.push({ ...change, action: 'already-applied', before });
-    } else if (equalState(before, change.expect)) {
+    } else if (equalLocalEditState(before, change.expect)) {
       toChange++;
       preparedChanges.push({ ...change, action: 'change', before });
     } else {
       mismatches.push(
-        `${change.position.join(',')} expected ${stateKey(change.expect)} but found ${stateKey(before)}`,
+        `${change.position.join(',')} expected ${localEditStateKey(change.expect)} but found ${localEditStateKey(before)}`,
       );
     }
   }
@@ -452,8 +438,8 @@ function compareUnchangedBox(
         checked++;
         const left = stateFromBlocks(before, [x, y, z]);
         const right = stateFromBlocks(after, [x, y, z]);
-        if (!equalState(left, right))
-          differences.push(`${key}: ${stateKey(left)} -> ${stateKey(right)}`);
+        if (!equalLocalEditState(left, right))
+          differences.push(`${key}: ${localEditStateKey(left)} -> ${localEditStateKey(right)}`);
       }
   if (differences.length)
     throw new Error(
@@ -490,22 +476,30 @@ export async function applyModelCopy(source: string, output: string, options: {
   const check = (x: number, y: number, z: number) => {
     if (!contains(bounds, x, y, z)) throw new Error(`Model cell ${x},${y},${z} is outside bounds`);
   };
-  model.forEach((x, y, z, id) => {
-    check(x, y, z);
-    const set = model.palette[id]!;
-    validateBlockState(set);
-    cells++;
-    if (set.name !== AIR.name) solidCells++;
-    const expect = previous?.get(x, y, z) ?? AIR;
-    if (!equalState(expect, set)) changes.push({ position: [x + ox, y + oy, z + oz], expect, set });
+  forEachModelDifference(previous, model, {
+    equal: equalLocalEditState,
+    visitAfter(x, y, z, set) {
+      check(x, y, z);
+      validateBlockState(set);
+      cells++;
+      if (set.name !== AIR.name) solidCells++;
+    },
+    visitBefore(x, y, z) {
+      // An empty model must fail before inspecting the previous revision.
+      if (!cells) throw new Error('Model has no cells within bounds');
+      check(x, y, z);
+    },
+    onDifference(x, y, z, expect, set) {
+      // Removals clear only non-air previous cells.
+      if (!set && expect?.name === AIR.name) return;
+      changes.push({
+        position: [x + ox, y + oy, z + oz],
+        expect: expect ?? AIR,
+        set: set ?? AIR,
+      });
+    },
   });
   if (!cells) throw new Error('Model has no cells within bounds');
-  previous?.forEach((x, y, z, id) => {
-    check(x, y, z);
-    const expect = previous.palette[id]!;
-    if (!model.get(x, y, z) && expect.name !== AIR.name)
-      changes.push({ position: [x + ox, y + oy, z + oz], expect, set: AIR });
-  });
   // Use an unchanged witness for an idempotent re-deployment. The public
   // local-edit API deliberately rejects empty change lists.
   if (!changes.length) {
@@ -522,7 +516,7 @@ export async function applyModelCopy(source: string, output: string, options: {
       for (let y = box.min[1]; y < box.max[1]; y++)
         for (let z = box.min[2]; z < box.max[2]; z++) {
           const expected = box === edit ? previous?.get(x - ox, y - oy, z - oz) : null;
-          if (stateKey(prepared.beforeBlocks.get(x, y, z)) !== stateKey(expected))
+          if (localEditStateKey(prepared.beforeBlocks.get(x, y, z)) !== localEditStateKey(expected))
             throw new Error(`Source differs from expected model at ${x},${y},${z}`);
         }
   const report = await applyPrepared(prepared);
@@ -617,9 +611,9 @@ async function applyPrepared(prepared: PreparedLocalEdit): Promise<LocalEditRepo
 
     for (const change of prepared.changes) {
       const actual = stateFromBlocks(afterBlocks, change.position);
-      if (!equalState(actual, change.set))
+      if (!equalLocalEditState(actual, change.set))
         throw new Error(
-          `Readback mismatch at ${change.position.join(',')}: expected ${stateKey(change.set)}, found ${stateKey(actual)}`,
+          `Readback mismatch at ${change.position.join(',')}: expected ${localEditStateKey(change.set)}, found ${localEditStateKey(actual)}`,
         );
     }
     const neighborsChecked = compareUnchangedBox(prepared.beforeBlocks, afterBlocks, prepared.spec.edit, changedKeys);

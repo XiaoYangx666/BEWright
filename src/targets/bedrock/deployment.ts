@@ -11,6 +11,7 @@ import { AIR, CHUNK, contains, Structure, type Box, type State, type Vec3 } from
 import type { DeploymentLayer, DeploymentTarget } from '../../project/deployment-target.js';
 import { CACHE_ROOT, PROJECT_ROOT, WORLD_ROOT, within } from '../../project/paths.js';
 import { minecraftRunning } from './create.js';
+import { equalDeploymentState, forEachModelDifference } from './model-diff.js';
 import { readWorldBlocks } from './readback.js';
 import { directStructureStream, nextWorldBackupPath, validateDirectStructure, writeStructureToWorld } from './world.js';
 
@@ -87,33 +88,6 @@ function enclosingBox(boxes: readonly Box[]): Box {
   return { min, max };
 }
 
-const stateKeys = new WeakMap<State, string>();
-
-function stateKey(state: State | null | undefined) {
-  if (!state) return '';
-  const cached = stateKeys.get(state);
-  if (cached !== undefined) return cached;
-  const name = state.name === 'minecraft:chain' ? 'minecraft:iron_chain' : state.name;
-  const states = Object.entries(state.states)
-    .filter(([key]) => {
-      const property = key.replace(/^minecraft:/, '');
-      if (name.endsWith('_stairs') && property === 'corner') return false;
-      // The game derives the dust's side connections from neighboring blocks.
-      if (name === 'minecraft:redstone_wire' && /^redstone_(east|north|south|west)$/.test(property)) return false;
-      const connects = name.endsWith('_fence') || name.endsWith('_pane') || name === 'minecraft:iron_bars';
-      return !connects || !/^connection_(east|north|south|west)$/.test(property);
-    })
-    .sort(([a], [b]) => a.localeCompare(b))
-    .map(([key, value]) => [key, typeof value === 'boolean' ? Number(value) : value]);
-  const result = JSON.stringify([name, states]);
-  stateKeys.set(state, result);
-  return result;
-}
-
-function equal(a: State | null | undefined, b: State | null | undefined) {
-  return a === b || stateKey(a) === stateKey(b);
-}
-
 function location(layers: readonly DeploymentLayer[], position: Vec3) {
   const layer =
     layers.findLast(({ world }) => world.getId(...position)) ??
@@ -155,7 +129,7 @@ export async function diffDeployment(
     if (!regions.some((region) => contains(region, x, y, z))) return;
     const expected = source.palette[id]!;
     const actual = live.get(x, y, z) ?? AIR;
-    if (equal(expected, actual)) counts.same++;
+    if (equalDeploymentState(expected, actual)) counts.same++;
     else
       track(
         actual.name === AIR.name ? 'missing' : expected.name === AIR.name ? 'filled' : 'changed',
@@ -187,13 +161,13 @@ export async function planDeployment(
   const after = combined(next);
   const changes = new Structure(false);
   let released = 0;
-  after.forEach((x, y, z, id) => {
-    if (!equal(before.get(x, y, z), after.palette[id])) changes.set(x, y, z, after.palette[id]);
-  });
-  before.forEach((x, y, z) => {
-    if (after.getId(x, y, z) !== 0) return;
-    if (clearRemoved) changes.set(x, y, z, AIR);
-    else released++;
+  forEachModelDifference(before, after, {
+    equal: equalDeploymentState,
+    onDifference(x, y, z, _before, nextState) {
+      if (nextState) changes.set(x, y, z, nextState);
+      else if (clearRemoved) changes.set(x, y, z, AIR);
+      else released++;
+    },
   });
   // A small edit reads just the affected subchunks, even in a large layout.
   const regions = [...changes.chunks.values()].map(({ origin }) => ({
@@ -214,8 +188,8 @@ export async function planDeployment(
     const source = changes.palette[id]!;
     const old = before.get(x, y, z) ?? null;
     const actual = live.get(x, y, z) ?? AIR;
-    if (equal(source, actual)) counts.alreadyApplied++;
-    else if (equal(old ?? AIR, actual)) apply(x, y, z, actual, source);
+    if (equalDeploymentState(source, actual)) counts.alreadyApplied++;
+    else if (equalDeploymentState(old ?? AIR, actual)) apply(x, y, z, actual, source);
     else {
       counts.conflicts++;
       if (conflicts.length < limit)
