@@ -352,6 +352,14 @@ bewright export region dev --only east --output artifacts/east-structure
 bewright export region dev --min '100,-60,200' --max '120,-40,220' --output artifacts/detail
 ```
 
+### 只读检查任意已有世界区域
+
+不需要注册部署目标时，用 `inspect region` 直接读取已有 Bedrock 存档中的一个小区域，输出 `report.json` 和俯视 `top.svg`。参数使用半开世界坐标 `--min X,Y,Z --max X,Y,Z`，`--dimension` 支持 `0|1|2`，`--output DIR` 不能位于世界目录内或已存在。报告会标记实体、方块实体、待定刻、副层与无法解析的记录，并明确声明结果不是无损写回来源。详见[区域只读检查](region-inspection.md)。
+
+```powershell
+bewright inspect region --world /path/to/world --min 436,-4,436 --max 452,20,452 --output artifacts/spawn
+```
+
 ## `bewright pack --layout FILE`
 
 从地图清单生成可编辑的源码 ZIP。包内的 `layout.json` 保留位置、旋转、参数、出生点和种子，并使用相对于包根的建筑路径。`source/` 保留建筑目录、目录内的资源，以及入口递归引用的本地 ESM 模块路径。`README.md` 给出重建命令。

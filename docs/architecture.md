@@ -7,7 +7,8 @@ src/                          工具本体（可独立发布）
 ├── index.ts                  公共聚合入口，另有 core/blocks/authoring 等公开子路径
 ├── core/                     体素 IR
 │   ├── structure.ts          16³ Chunk、Uint16 索引、全局 Palette、fill/set/get/paste/inspect
-│   └── components.ts         有序图层与 replace() 局部替换
+│   ├── components.ts         有序图层与 replace() 局部替换
+│   └── placement-plan.ts     compilePlacementPlan：按状态合并的 v1 长方体放置计划
 ├── blocks/                   固定版本方块数据
 │   ├── target.ts             目标版本常量（Bedrock 1.21.60 / blockVersion 18168865）
 │   ├── registry.ts           注册表校验与 minecraftBlock(name, overrides)
@@ -183,7 +184,7 @@ node dist/cli/index.js <command>
 
 ## sidecar
 
-Rust 程序在 `tools/blockwright-world/`，五个二进制：`blockwright-world`（写入）、`-export`（回读）、`-diagnose`（区块诊断，`--players` 列出玩家记录键）、`-init`（新建世界）、`blockwright-java-export`。全部通过 `src/project/sidecar.ts` 调用，统一处理：
+Rust 程序在 `tools/blockwright-world/`，五个二进制：`blockwright-world`（写入）、`-export`（回读与只读区域检查 `--inspect`）、`-diagnose`（区块诊断，`--players` 列出玩家记录键）、`-init`（新建世界）、`blockwright-java-export`。全部通过 `src/project/sidecar.ts` 调用，统一处理：
 
 - 二进制从 `BLOCKWRIGHT_BIN_DIR`、工作区或工具安装目录解析。缺失时用 `bewright sidecar build` 构建工具包自带的 Rust 源码。
 - stdin payload、UTF-8 stdout/stderr、非零退出码

@@ -1,12 +1,15 @@
 #!/usr/bin/env node
 import { readFile } from 'node:fs/promises';
-import { registerContentResolution } from './resolve-hooks.js';
 import { EXIT, UsageError } from './errors.js';
 
 // The compiled dist build runs on plain Node, which strips TypeScript types but
 // does not remap `./foo.js` to `foo.ts`. Building content lives outside dist,
-// so register the retry hook. Under tsx (source entry) the hook is unnecessary.
-if (import.meta.url.endsWith('.js')) registerContentResolution();
+// so register the retry hook. Under tsx (source entry) or Bun the hook is
+// unnecessary, and Bun does not implement node:module registerHooks.
+if (import.meta.url.endsWith('.js') && !('bun' in process.versions)) {
+  const { registerContentResolution } = await import('./resolve-hooks.js');
+  registerContentResolution();
+}
 
 type CommandModule = Record<string, unknown>;
 type CommandSpec = {
@@ -27,6 +30,7 @@ const COMMANDS: Record<string, CommandSpec> = {
   target: { load: () => import('./commands/deployment.js'), run: 'targetCommand', help: 'TARGET_HELP' },
   deploy: { load: () => import('./commands/deployment.js'), run: 'deployCommand', help: 'DEPLOY_HELP' },
   diff: { load: () => import('./commands/deployment.js'), run: 'diffCommand', help: 'DIFF_HELP' },
+  inspect: { load: () => import('./commands/inspect.js'), run: 'inspectCommand', help: 'INSPECT_HELP' },
   pack: { load: () => import('./commands/pack.js'), run: 'packCommand', help: 'PACK_HELP' },
   blocks: { load: () => import('./commands/blocks.js'), run: 'blocksCommand', help: 'BLOCKS_HELP' },
   registry: { load: () => import('./commands/registry.js'), run: 'registryCommand', help: 'REGISTRY_HELP' },
@@ -48,6 +52,7 @@ Usage: bewright <command> [options]
   target    register a reusable Bedrock layout and save
   deploy    apply source changes and preserve unrelated edits in the save
   diff      compare current sources with a registered Bedrock save
+  inspect   read-only region extraction and preview of an existing Bedrock world
   pack      create an editable layout and building source .zip
   blocks    search the pinned Bedrock block registry
   registry  regenerate or verify the generated registry data

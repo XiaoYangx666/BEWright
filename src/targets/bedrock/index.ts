@@ -1,4 +1,14 @@
 export { exportMcstructure } from './mcstructure.js';
+export { inspectWorldRegion, inspectWorldRegionMetadata, renderRegionTopSvg } from './region.js';
+export type {
+  RegionEntityMarker,
+  RegionBlockEntityMarker,
+  RegionSecondaryLayerMarker,
+  RegionUnsupportedMarker,
+  RegionChunkSummary,
+  RegionSidecarInspection,
+  RegionInspectionReport,
+} from './region.js';
 export {
   defaultWorldWriterBinary,
   validateWorldDirectory,
