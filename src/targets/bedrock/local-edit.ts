@@ -203,7 +203,7 @@ export async function readLocalEditSpec(path: string): Promise<NormalizedLocalEd
   return parseLocalEditSpec(raw);
 }
 
-function stateKey(state: State | null | undefined) {
+export function stateKey(state: State | null | undefined): string {
   if (!state) return stateKey(AIR);
   const cached = stateKeys.get(state);
   if (cached !== undefined) return cached;
@@ -469,6 +469,68 @@ function compareUnchangedBox(
  */
 export async function applyLocalEdit(source: string, output: string, input: unknown): Promise<LocalEditReport> {
   const prepared = await prepareLocalEdit(source, input, { output });
+  return applyPrepared(prepared);
+}
+
+/**
+ * Install a zero-based model in an empty volume or replace its exact previous
+ * revision. The entire box is reserved: missing cells must be air. A block
+ * removed from the previous model is cleared; foreign changes abort the copy.
+ * Only differing cells enter the local-edit journal.
+ */
+export async function applyModelCopy(source: string, output: string, options: {
+  model: Structure; previous?: Structure; edit: Box; protect?: Box[];
+}) {
+  const { model, previous, protect = [] } = options;
+  const edit = parseBox(options.edit, 'edit');
+  const [ox, oy, oz] = edit.min;
+  const bounds: Box = { min: [0, 0, 0], max: [edit.max[0] - ox, edit.max[1] - oy, edit.max[2] - oz] };
+  const changes: LocalEditChangeSpec[] = [];
+  let cells = 0, solidCells = 0;
+  const check = (x: number, y: number, z: number) => {
+    if (!contains(bounds, x, y, z)) throw new Error(`Model cell ${x},${y},${z} is outside bounds`);
+  };
+  model.forEach((x, y, z, id) => {
+    check(x, y, z);
+    const set = model.palette[id]!;
+    validateBlockState(set);
+    cells++;
+    if (set.name !== AIR.name) solidCells++;
+    const expect = previous?.get(x, y, z) ?? AIR;
+    if (!equalState(expect, set)) changes.push({ position: [x + ox, y + oy, z + oz], expect, set });
+  });
+  if (!cells) throw new Error('Model has no cells within bounds');
+  previous?.forEach((x, y, z, id) => {
+    check(x, y, z);
+    const expect = previous.palette[id]!;
+    if (!model.get(x, y, z) && expect.name !== AIR.name)
+      changes.push({ position: [x + ox, y + oy, z + oz], expect, set: AIR });
+  });
+  // Use an unchanged witness for an idempotent re-deployment. The public
+  // local-edit API deliberately rejects empty change lists.
+  if (!changes.length) {
+    const set = model.get(0, 0, 0) ?? AIR;
+    changes.push({ position: edit.min, expect: set, set });
+  }
+  const prepared = await prepareLocalEdit(source, { edit, protect, changes }, { output });
+  for (const markers of prepared.protectSpecial)
+    if (!isSpecialClear(markers)) throw new Error('Reserved clearance contains special data');
+  // Compare against the very same snapshot used by the writer, including VOID
+  // and cells that already match the new revision but not the old one.
+  for (const box of [edit, ...protect])
+    for (let x = box.min[0]; x < box.max[0]; x++)
+      for (let y = box.min[1]; y < box.max[1]; y++)
+        for (let z = box.min[2]; z < box.max[2]; z++) {
+          const expected = box === edit ? previous?.get(x - ox, y - oy, z - oz) : null;
+          if (stateKey(prepared.beforeBlocks.get(x, y, z)) !== stateKey(expected))
+            throw new Error(`Source differs from expected model at ${x},${y},${z}`);
+        }
+  const report = await applyPrepared(prepared);
+  const volume = bounds.max[0] * bounds.max[1] * bounds.max[2];
+  return { report, counters: { cells, solidCells, explicitAirCells: cells - solidCells, voidCells: volume - cells } };
+}
+
+async function applyPrepared(prepared: PreparedLocalEdit): Promise<LocalEditReport> {
   const target = prepared.output!;
   const toChange = prepared.changes.filter((change) => change.action === 'change');
   const changedKeys = new Set(prepared.changes.map((change) => change.position.join(',')));

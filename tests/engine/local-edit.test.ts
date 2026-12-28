@@ -13,6 +13,7 @@ import { sidecarBinary } from '../../src/project/sidecar.js';
 import { createBedrockWorld } from '../../src/targets/bedrock/create.js';
 import {
   applyLocalEdit,
+  applyModelCopy,
   parseLocalEditSpec,
   planLocalEdit,
   type LocalEditSpec,
@@ -41,6 +42,27 @@ async function fixtureRoot(t: test.TestContext, name: string) {
   });
   return root;
 }
+
+test('model copies: non-aligned install, sparse replace, drift rejection and replay', { skip: !hasSidecars }, async t => {
+  const root = await fixtureRoot(t, 'model-copy');
+  const { world } = await createBedrockWorld({
+    parentDir: root, name: 'Model', folderName: 'source', spawn: [0, -60, 0], seed: 1,
+  });
+  const edit: LocalEditSpec['edit'] = { min: [-3, 80, 5], max: [1, 82, 7] };
+  const first = join(root, 'first'), second = join(root, 'second'), third = join(root, 'third');
+  const previous = new Structure(false), model = new Structure(false);
+  previous.set(0, 0, 0, minecraftBlock('stone'));
+  model.set(3, 0, 0, minecraftBlock('gold_block'));
+  await applyModelCopy(world, first, { model: previous, edit });
+  const update = await applyModelCopy(first, second, { model, previous, edit });
+  assert.equal(update.report.applied, 2);
+  const blocks = await readWorldBlocks(second, [edit]);
+  assert.equal(blocks.get(-3, 80, 5), null);
+  assert.equal(blocks.get(0, 80, 5)?.name, 'minecraft:gold_block');
+  await assert.rejects(applyModelCopy(second, third, { previous, model, edit }), /Source differs/);
+  assert.equal(existsSync(third), false);
+  assert.equal((await applyModelCopy(second, third, { previous: model, model, edit })).report.applied, 0);
+});
 
 test(
   'local edit: dry-run diff, fresh-copy apply, readback/protect check and idempotent repeat',

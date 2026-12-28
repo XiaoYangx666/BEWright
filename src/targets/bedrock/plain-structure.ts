@@ -204,6 +204,7 @@ export function preparePlainV1Structure(bytes: Buffer, position: readonly [numbe
 
   return {
     structure: model,
+    size: [sizeX, sizeY, sizeZ] as Vec3,
     region: {
       min: [minX, positionY, minZ] as Vec3,
       max: [maxX, positionY + sizeY, maxZ] as Vec3,
@@ -211,4 +212,10 @@ export function preparePlainV1Structure(bytes: Buffer, position: readonly [numbe
     writerOrigin: [minX, positionY, minZ] as Vec3,
     blocks,
   };
+}
+
+/** Read a plain v1 template in local coordinates, preserving VOID and explicit air. */
+export function readPlainV1(bytes: Buffer) {
+  const { structure, size } = preparePlainV1Structure(bytes, [0, 0, 0]);
+  return { structure, size };
 }

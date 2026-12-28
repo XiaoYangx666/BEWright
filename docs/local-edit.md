@@ -10,6 +10,22 @@ bewright edit region --source /path/to/source --output /path/to/new-copy --spec 
 bewright edit region --source /path/to/source --output /path/to/new-copy --spec edit.json --apply --json
 ```
 
+## 从局部模型安装或更新
+
+`bewright/targets` 的 `applyModelCopy` 使用同一套副本、特殊数据保护和回读验证。`model` 与 `previous` 使用从零开始的局部坐标，`edit` 和 `protect` 使用世界坐标半开盒。普通单层 v1 模板可由 `readPlainV1(bytes)` 读取为 `{ structure, size }`。
+
+```ts
+import { applyModelCopy, readPlainV1 } from "bewright/targets";
+const { structure: previous } = readPlainV1(oldBytes);
+const { report, counters } = await applyModelCopy(source, newCopy, {
+  model, previous,
+  edit: { min: [17, 60, 3], max: [49, 76, 35] },
+  protect: [{ min: [17, 76, 3], max: [49, 80, 35] }],
+});
+```
+
+首次安装省略 `previous`，要求整个 `edit` 为空。更新时要求整个区域与 `previous` 一致，包括留空处；保护盒也必须为空。这里由模型独占整片空间：旧版有方块而新版留空时会清除旧方块。只向副本写入有差异的格子。需要保留原地形的局部覆盖请使用下方的逐格规格。
+
 ## 规格文件
 
 ```json

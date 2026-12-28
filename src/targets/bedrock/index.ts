@@ -1,4 +1,6 @@
 export { exportMcstructure } from './mcstructure.js';
+export { readPlainV1 } from './plain-structure.js';
+export { applyModelCopy, stateKey as bedrockStateKey } from './local-edit.js';
 export { inspectWorldRegion, inspectWorldRegionMetadata, renderRegionTopSvg } from './region.js';
 export { renderRegionViews } from './views.js';
 export { applyLocalEdit, parseLocalEditSpec, planLocalEdit, readLocalEditSpec } from './local-edit.js';
