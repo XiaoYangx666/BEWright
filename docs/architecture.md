@@ -3,26 +3,56 @@
 ## 分层
 
 ```
-src/                          工具本体（可独立发布）
-├── index.ts                  公共聚合入口，另有 core/blocks/authoring 等公开子路径
-├── core/                     体素 IR
+packages/                     已拆出的工作区包（core / blocks / authoring / structure / preview / world）
+├── core/src/                 体素 IR 与布局合成
 │   ├── structure.ts          16³ Chunk、Uint16 索引、全局 Palette、fill/set/get/paste/inspect
 │   ├── components.ts         有序图层与 replace() 局部替换
-│   └── placement-plan.ts     compilePlacementPlan：按状态合并的 v1 长方体放置计划
-├── blocks/                   固定版本方块数据
+│   ├── placement-plan.ts     compilePlacementPlan：按状态合并的 v1 长方体放置计划
+│   ├── layout.ts             composeLayout：实例叠放、优先级、归属与显式空气
+│   └── transform.ts          纯几何变换与坐标映射
+├── blocks/src/               固定版本方块数据
 │   ├── target.ts             目标版本常量（Bedrock 1.21.60 / blockVersion 18168865）
 │   ├── registry.ts           注册表校验与 minecraftBlock(name, overrides)
 │   ├── materials.ts          代表色、几何类别、预览配色
 │   ├── shapes.ts             形状几何（台阶、楼梯、栅栏、玻璃、水、植物……）
-│   └── generated/            由 minecraft-data 派生的注册表 JSON
-├── mesh/                     mesher.ts（遮挡剔除与贪心合并）、scene.ts（共享场景网格入口）、light.ts（光照）
-├── preview/                  selection.ts（focus/isolate/slice）、camera.ts（正交自动取景）、incremental.ts（实时缓存）
-├── targets/                  导出与写入目标
-│   ├── bedrock/              mcstructure.ts（NBT 导出）、world.ts（直接写入）、create.ts（新建世界）
+│   ├── connections.ts        Bedrock 墙连接推导
+│   ├── bedrock-pack.ts       行为包自定义方块加载
+│   ├── pack-files.ts         行为包文件读取
+│   ├── support-types.ts      支持情况类型
+│   ├── placement.ts          placeStructure：模型定位、旋转与逐格归属
+│   ├── transform.ts          方向状态随水平旋转/镜像变换
+│   └── generated/            由 minecraft-data 派生的注册表 JSON（含来源 README）
+├── authoring/src/            建筑编写辅助（通用机制层）
+│   ├── definition.ts         defineBuilding、参数/视图类型与 tiles 计划解析
+│   ├── scene.ts              createScene 组合入口，共享模型、地表、保护与原子构件
+│   ├── model-checks.ts       挂在 Structure 上的构件记录与最终检查
+│   ├── kit.ts / traversal.ts / diagnostic-core.ts
+│   ├── surface.ts / protection.ts / rules.ts
+│   ├── placement.ts          候选投影与整体提交；placement/operations.ts、policy.ts
+│   ├── site.ts / roads.ts / road-profile.ts / walkway.ts / canal.ts / grounding.ts
+│   ├── water/                分开契约、几何规划、最终模型检查与施工
+│   ├── terrain/              分开纯地形场、配方与施工
+│   └── vegetation.ts / woodland.ts / operators.ts / recipes.ts / railing.ts / plants.ts / tree.ts
+├── structure/src/            .mcstructure 检查、原样复制与普通模型编解码
+│   └── nbt.ts                独立的 big-endian NBT 读写适配（供世界格式复用）
+├── preview/src/              相机、选区、网格、光照、区块封包、SVG 和三视图 PNG
+└── world/src/                世界格式适配
+    └── java/                 纯 TypeScript Anvil 新世界导出与 Bedrock→Java 状态转换（Bedrock 存档层最后迁入）
+
+src/                          工具本体与兼容入口（可独立发布）
+├── index.ts                  公共聚合入口，另有 core/blocks/authoring 等公开子路径
+├── core/                     转导 @bewright/core（旧 bewright/core 子路径继续可用）
+├── blocks/                   转导 @bewright/blocks（旧 bewright/blocks 子路径继续可用）
+├── structure/                转导 @bewright/structure（bewright/structure 公共子路径）
+├── mesh/                     磁盘缓存及 @bewright/preview 网格入口的转导
+├── preview/                  诊断标记及 @bewright/preview 入口的转导
+├── targets/                  世界导出与写入目标
+│   ├── bedrock/              world.ts（直接写入）、create.ts（新建世界）
 │   │                         deployment.ts（差量部署）、readback.ts（区域回读）、preserve.ts（存档保留对比）
 │   │                         region.ts（只读区域检查/预览）、local-edit.ts（源只读、新副本受检局部修改）
-│   └── java/                 world.ts（Anvil 导出封装）、blocks.ts（Bedrock→Java 状态转换）
-├── authoring/                建筑编写辅助（通用机制层）
+│   └── java/                 转导 @bewright/world/java（Anvil 导出与状态转换）
+├── authoring/                转导 @bewright/authoring（旧内部路径保留）
+│   └── ...                   与 packages/authoring/src 同构的薄中转文件
 │   ├── scene.ts              createScene 组合入口，共享模型、地表、保护与原子构件
 │   ├── model-checks.ts       挂在 Structure 上的构件记录与最终检查，供内容流水线自动执行
 │   ├── kit.ts                放方块动作集
@@ -51,11 +81,11 @@ src/                          工具本体（可独立发布）
 │   └── sidecar.ts            统一 sidecar 调用（二进制解析、spawn、JSON 结果解析）
 ├── content/                  外部建筑内容子系统
 │   ├── model.ts              共享生成与目标准备；命令内按生成函数复用，视图状态推导与源模型隔离
-│   ├── definition.ts         defineBuilding、参数/视图类型与 tiles 计划解析
+│   ├── definition.ts         转导 @bewright/authoring/definition（兼容入口）
 │   ├── discover.ts           内容根解析 + 清单扫描
 │   ├── load.ts               动态 import + 定义校验
-│   ├── world-layout.ts       解析地图清单，按顺序变换并合并建筑模型
-│   ├── source-bundle.ts      收集建筑与本地模块，重写可移植清单并生成源码 ZIP
+│   ├── world-layout.ts       解析地图清单，定位并合成建筑与模板
+│   ├── source-bundle.ts      收集建筑、本地模块与模板，生成可移植源码 ZIP
 │   ├── check.ts              generateModel / runModelCheck：共享模型阶段与建筑检查的组合
 │   ├── generation-cache.ts   独立 Structure 施工阶段的源码指纹与快照缓存
 │   └── pipeline.ts           通用 build→mesh→（可选 export）→report 流水线
@@ -68,6 +98,8 @@ src/                          工具本体（可独立发布）
     └── commands/             init/list/check/build/preview/export/import/deployment(target, deploy, diff)/pack/blocks/registry/sidecar/clean
 ```
 
+现有六个库的旧 `bewright/*` 公共入口仍可用。独立安装 `@bewright/preview` 可计算相机、构建和压缩网格、生成 SVG 及三视图 PNG，只依赖 core 和 blocks。`@bewright/authoring` 保留 `defineBuilding`、`createScene`、施工、地形与检查，不查目录、不写产物；`@bewright/world/java` 只写新 Java 世界，不再调用 sidecar。磁盘缓存、Three.js 页面和 Playwright 截图编排仍由 CLI 管理。Bedrock 存档层待最后阶段迁移，见[整体重构计划](world-io-refactor.md)。
+
 ## 数据流
 
 ```
@@ -78,7 +110,7 @@ building.ts (defineBuilding)
       │
       ├──► exportMcstructure（仅 --export）──► .mcstructure / tile-*.mcstructure + assembly.json
       ├──► directStructureStream（分块）──► cache/sidecar/blockwright-world.exe ──► Bedrock 世界
-      └──► encodeJavaWorld ──► cache/sidecar/blockwright-java-export.exe ──► Anvil 存档
+      └──► encodeJavaWorld / exportJavaWorld（@bewright/world/java）──► Anvil 存档
       │
       ▼
    report.json / manifest.json / scenes.json
@@ -88,9 +120,30 @@ building.ts (defineBuilding)
 
 `content/model.ts` 负责共享模型阶段：`buildModel` 生成并取出 Structure/Components；`prepareModel` 显式选择 Bedrock 墙状态推导或保留源状态（Java 编码器独立推导目标连接）。它不执行建筑检查、渲染、导出或 I/O。`modelSession` 只在一次命令、固定参数内复用生成函数；预览准备结果按源模型和选区复用，不修改源模型，也不跨热更新缓存建筑函数。
 
-`content/pipeline.ts` 负责通用建筑 build 流水线；预览、导入与 Java 导出分别组合这些阶段，保持各自的检查默认值。共享生成不意味着共享验收结论：普通预览、导入和 Java 导出仍不执行建筑 `check()`。
+`content/pipeline.ts` 负责建筑构建与 Bedrock 结构导出。两者各生成一次，经统一模型检查后才发布结构文件；纯结构导出不准备预览视图。预览、导入与 Java 导出分别组合模型阶段，保持各自的检查默认值：普通预览、导入和 Java 导出仍不执行建筑 `check()`。
 
-`mesh/scene.ts` 是批量构建、静态预览与实时增量预览共同使用的逐区块场景计算入口，统一选区过滤和预览样式解析；光照计算、磁盘缓存、实时失效范围及发布时机仍由各调用方管理。`ChunkMeshes` 保留为现有公共 API。`cli/render/prepare.ts` 负责预览准备，CLI 解析参数并输出结果；实时 worker 接收数据型 `SnapshotRequest` 后直接准备快照，不再重新调用 CLI。
+`packages/preview/src/scene.ts` 是批量构建、静态预览与实时增量预览共同使用的逐区块场景计算入口，统一选区过滤和预览样式解析；光照计算、磁盘缓存、实时失效范围及发布时机仍由各调用方管理。`ChunkMeshes` 保留为现有公共 API。`cli/render/prepare.ts` 负责预览准备，CLI 解析参数并输出结果；实时 worker 接收数据型 `SnapshotRequest` 后直接准备快照，不再重新调用 CLI。
+
+### 在内存中拼装建筑与模板
+
+`@bewright/blocks` 的 `placeStructure` 接受任意 `Structure`，包含建筑生成的模型和 `openMcstructure(bytes).toModel()` 解码的普通模板。`at` 默认对齐旋转后边界的最小角；传 `anchor` 时，模型坐标中的这个点落在 `at`。实例提供点、半开盒的正反映射，方块朝向和坐标一起变换。
+
+```ts
+import { readFile } from 'node:fs/promises';
+import { placeStructure } from '@bewright/blocks';
+import { composeLayout } from '@bewright/core';
+import { openMcstructure } from '@bewright/structure';
+
+const template = openMcstructure(await readFile('gate.mcstructure')).toModel();
+const part = placeStructure(
+  template.structure,
+  { min: [0, 0, 0], max: template.size },
+  { id: 'gate', at: [120, 65, -30], rotation: 90 },
+);
+const { world, bounds, ownerAt } = composeLayout([part], { conflict: 'error' });
+```
+
+`composeLayout` 跳过 VOID，保留显式空气，返回合成结果和可见方块的实例归属。Bedrock 导入与部署在合成之后推导墙连接。JSON 清单由 `content/world-layout.ts` 解析 `building` 或 `template` 引用；一次合成中重复引用同一模板路径时，只读取和解码一次。
 
 ## 生成、检查与诊断
 
@@ -128,7 +181,7 @@ ModelCheckSummary { status, executed, severity, counts, diagnostics }
 
 冷构建时，网格器直接访问目标区块，并在同一模型的区块间共享调色板颜色、透明度与不依赖邻居的几何；楼梯和栅栏仍按邻居逐格生成。天空光直射列在同一区块内直接读取光照成本数组，减少逐格区块定位。两处都只改变计算路径，打包网格与光照结果应和完整旧路径一致。
 
-区块文件是**压缩打包**的（`src/mesh/cache.ts`）：颜色与透明度存成每区块的小表加逐顶点索引，方块光与天空光各 4 bit 合成一个字节，顶点坐标按区块原点存成定标 int16。每一步在打包时都校验可精确还原，不能精确的通道自动退回原始 float32（例如玻璃的 0.04 内缩不是二进制小数），所以解码永远与网格器输出逐位一致。读取端只有两处实现：`unpackMeshData`（Node）与 `meshChunkDecoderSource()`（注入两个预览页面），并由测试逐值比对两者。
+区块文件是**压缩打包**的（`packages/preview/src/mesh-buffers.ts`）：颜色与透明度存成每区块的小表加逐顶点索引，方块光与天空光各 4 bit 合成一个字节，顶点坐标按区块原点存成定标 int16。每一步在打包时都校验可精确还原，不能精确的通道自动退回原始 float32（例如玻璃的 0.04 内缩不是二进制小数），所以解码永远与网格器输出逐位一致。读取端只有两处实现：`unpackMeshData`（Node）与 `meshChunkDecoderSource()`（注入两个预览页面），并由测试逐值比对两者。
 
 日常流程只做生成、网格化、构件与建筑检查及报告产物，**不产出结构文件、不做任何回读验证**；结构文件用 `--export` 显式索取。世界写入的校验只在导入已有 Bedrock 存档时默认执行，其余写入后直接进游戏验收（见 [CLI 参考](cli.md) 的 import 一节）。
 
@@ -143,7 +196,7 @@ ModelCheckSummary { status, executed, severity, counts, diagnostics }
 
 ## authoring 内部边界
 
-建筑继续从 `bewright` / `bewright/authoring` 使用公共 API。旧的 `fields.ts`、`waters.ts`、`diagnostics.ts`、`reachability.ts`、`roof.ts`、`staircase.ts` 兼容文件与 `blockwright` 旧包名别名已删除，公共符号从各自阶段模块导出。内部按阶段定位实现：
+建筑继续从 `bewright` / `bewright/authoring` 使用公共 API。实现位于 `@bewright/authoring`（`packages/authoring/src/`），`src/authoring/` 只保留同构的转导文件；`defineBuilding` 等定义契约也与建筑创作同包。旧的 `fields.ts`、`waters.ts`、`diagnostics.ts`、`reachability.ts`、`roof.ts`、`staircase.ts` 兼容文件与 `blockwright` 旧包名别名已删除，公共符号从各自阶段模块导出。内部按阶段定位实现：
 
 推荐通过 `createScene` 组织新内容。`scene.ts` 只组合下表中的既有规划、施工与检查能力，不依赖内容发现、CLI、网格或世界写入。任意造型通过同一个 `BlockKit` 写入施工记录；`StructureKit` 用相同动作直接生成独立构件。材料回调只在规划时执行，提交应用已验证操作。构件返回的计划供后续几何引用，最终检查读取实际 `Structure`。
 
@@ -161,11 +214,11 @@ ModelCheckSummary { status, executed, severity, counts, diagnostics }
 | 对象归属、覆盖权限与保护区审计 | `placement/policy.ts` | `construction.ts` 与放置规划共用；不依赖地表投影或变换 |
 | 候选变换与显式空气展开 | `placement/operations.ts` | 输出写入与挖除计划，由 `placement.ts` 做地形投影与提交 |
 
-`Structure` 仍是唯一体素权威；拆分不建立新的世界容器、事务或缓存。内部实现直接从各阶段模块导入，不再经过已删除的兼容入口。`tests/engine/authoring-boundaries.test.ts` 检查这些运行时依赖方向；行为兼容还需检查最终逐格名称、状态、显式空气与写入顺序。
+`Structure` 仍是唯一体素权威；拆分不建立新的世界容器、事务或缓存。内部实现直接从各阶段模块导入，不再经过已删除的兼容入口，也不反向导入根包。`tests/engine/authoring-boundaries.test.ts` 检查这些运行时依赖方向，并确认旧 `src/authoring/` 路径只是包导出；行为兼容还需检查最终逐格名称、状态、显式空气与写入顺序。
 
 ## 运行方式（为什么先编译）
 
-`npm run build`（`tools/build.mjs` 和 `tools/tsconfig.build.json`）清理旧输出，用 **tsc** 把 `src/` 编译到 `dist/`，再复制注册表 JSON。之后 CLI 用纯 `node` 运行：
+`bun run build`（或原有的 `npm run build`，入口 `tools/build.mjs`）用 TypeScript 编译工作区源码，输出到根 `dist/` 和各包 `dist/`，并复制方块注册表 JSON。之后 CLI 用纯 `node` 运行：
 
 ```
 node dist/cli/index.js <command>
@@ -173,7 +226,9 @@ node dist/cli/index.js <command>
 
 编译入口避免 CLI 运行时依赖 `tsx` / esbuild 的子进程与管道。npm 安装的 `bewright` 直接使用 `dist/cli/index.js`。
 
-`dist/cli/index.js` 和实时预览 worker 启动时注册 `resolve-hooks.ts`。相对的 `.js` / `.mjs` 解析失败后改试 `.ts` / `.mts`。外置建筑找不到 `bewright` 包时，回退到启动当前 CLI 的工具包。
+仓库内使用 `file:` 依赖，其他本地项目仍可用 `file:../BEWright` 安装兼容包。`bun run pack:packages [DESTINATION]` 构建待发布的根包和六个库的 tarball，默认写入 `artifacts/packages/`。这些包用版本号声明相互依赖；发布前试装时，用测试项目的 `overrides` 将所需的 `@bewright/*` 依赖指向对应的本地 tarball。各工作区包不得反向导入根包 `bewright`。
+
+`dist/cli/index.js` 和实时预览 worker 在 Node 下启动时注册 `resolve-hooks.ts`。相对的 `.js` / `.mjs` 解析失败后改试 `.ts` / `.mts`。外置建筑找不到 `bewright` 或其工作区库时，回退到启动当前 CLI 的安装。
 
 `package.json` 用条件导出把类型与运行时分流：
 
@@ -181,11 +236,11 @@ node dist/cli/index.js <command>
 ".": { "bewright-src": "./src/index.ts", "types": "./dist/index.d.ts", "import": "./dist/index.js" }
 ```
 
-`npm test` 带 `--conditions=bewright-src`，让测试与建筑都走 `src/`，避免 src/dist 双实例导致 `instanceof` 失效。
+`npm test` 带 `--conditions=bewright-src`，让测试与建筑都走 `src/` 及工作区包源码，避免 src/dist 双实例导致 `instanceof` 失效。
 
 ## sidecar
 
-Rust 程序在 `tools/blockwright-world/`，五个二进制：`blockwright-world`（写入）、`-export`（回读与只读区域检查 `--inspect`）、`-diagnose`（区块诊断，`--players` 列出玩家记录键）、`-init`（新建世界）、`blockwright-java-export`。全部通过 `src/project/sidecar.ts` 调用，统一处理：
+Rust 程序在 `tools/blockwright-world/`，其中 Bedrock 使用前四个二进制：`blockwright-world`（写入）、`-export`（回读与只读区域检查 `--inspect`）、`-diagnose`（区块诊断，`--players` 列出玩家记录键）、`-init`（新建世界）。旧的 `blockwright-java-export` 只作为迁移对照样本保留，Java 导出已由 `@bewright/world/java` 的纯 TypeScript 实现替代，不再调用该二进制；最后阶段统一移除。Bedrock 调用通过 `src/project/sidecar.ts`，统一处理：
 
 - 二进制从 `BLOCKWRIGHT_BIN_DIR`、工作区或工具安装目录解析。缺失时用 `bewright sidecar build` 构建工具包自带的 Rust 源码。
 - stdin payload、UTF-8 stdout/stderr、非零退出码
@@ -195,7 +250,7 @@ Rust 程序在 `tools/blockwright-world/`，五个二进制：`blockwright-world
 
 单建筑 Bedrock 导入会在创建存档前完成模型生成、墙状态推导、放置锚点和区域内方块状态校验。单建筑 Bedrock dry-run 只解析目标及批次，`--file` 放置先检查文件及锚点。初始化或写入阶段失败可能留下部分存档。
 
-清单导入由 `cli/commands/import-layout.ts` 调度。各实例经坐标与方向状态变换后按清单顺序写入同一个 `Structure`。一次性导入不记录增量网格版本，并按区块复用坐标查找，避免每格构造键字符串。Bedrock 在组合结果上推导墙连接，再向直接写入器提交方块记录，跳过没有写入格的区块；已有世界写入前备份一次，写入器在读取待合并区块时同时统计覆盖情况，并在每批提交后回读校验，另对比 `level.dat` 哈希与玩家记录；`--dry-run` 走独立的 `--analyze` 通道，不写入。新世界在临时目录写完后发布。Java 将组合模型交给同一套 Anvil 导出器，目标必须是新目录。清单 dry-run 会生成组合模型并校验目标方块。 [命令与覆盖规则](cli.md#用清单导入多个建筑)
+清单导入由 `cli/commands/import-layout.ts` 调度。各实例经坐标与方向状态变换后按清单顺序写入同一个 `Structure`。一次性导入不记录增量网格版本，并按区块复用坐标查找，避免每格构造键字符串。Bedrock 在组合结果上推导墙连接，再向直接写入器提交方块记录，跳过没有写入格的区块；已有世界写入前备份一次，写入器在读取待合并区块时同时统计覆盖情况，并在每批提交后回读校验，另对比 `level.dat` 哈希与玩家记录；`--dry-run` 走独立的 `--analyze` 通道，不写入。新世界在临时目录写完后发布。Java 将组合模型交给 `@bewright/world/java` 的 TypeScript Anvil 导出器，目标必须是新目录。清单 dry-run 会生成组合模型并校验目标方块。 [命令与覆盖规则](cli.md#用清单导入多个建筑)
 
 源码打包沿用清单导入的建筑定位规则。打包器读取 manifest 和源码，递归解析入口的本地 ESM 引用，保留工作区相对目录结构，并为包根清单生成新的建筑路径。这个流程无需执行建筑入口或生成体素模型。[源码打包](cli.md#bewright-pack---layout-file)
 
@@ -216,7 +271,7 @@ CLI 以当前工作目录作为工作区，用于发现内容、配置和写入�
 | `worlds/` | 本地清单存档、隔离测试世界及备份 | 依据源码、清单及存档游玩记录判断 |
 | `cache/cargo/` | Cargo 编译中间文件 | 是（`bewright sidecar build`） |
 | `cache/sidecar/` | 当前安装的 Rust 二进制 | 是（`bewright sidecar build`），普通清理会保留 |
-| `src/blocks/generated/` | 随源码交付的注册表 | `bewright registry generate` |
+| `packages/blocks/src/generated/` | 随源码交付的注册表（构建时复制到 `packages/blocks/dist/generated/`） | `bewright registry generate` |
 
 ## 检查与目标边界
 

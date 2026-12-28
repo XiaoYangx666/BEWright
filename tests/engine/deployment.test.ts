@@ -4,6 +4,8 @@ import { existsSync } from 'node:fs';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { deserialize, serialize } from 'node:v8';
+import { gunzipSync, gzipSync } from 'node:zlib';
 import test from 'node:test';
 import { minecraftBlock } from '../../src/blocks/registry.js';
 import { Structure } from '../../src/core/structure.js';
@@ -21,7 +23,7 @@ test('deployment preserves live edits and priority of unselected placements', { 
   const root = await mkdtemp(join(WORLD_ROOT, 'deployment-test-'));
   t.after(() => rm(root, { recursive: true, force: true }));
   const world = join(root, 'worlds', 'bedrock', 'tour');
-  const run = (args: string[], status = 0) => {
+  const run = (args: string[], status = 0, error?: RegExp) => {
     const result = spawnSync(
       process.execPath,
       ['--conditions=bewright-src', '--import', import.meta.resolve('tsx'), cliPath, ...args],
@@ -33,6 +35,7 @@ test('deployment preserves live edits and priority of unselected placements', { 
       },
     );
     assert.equal(result.status, status, result.error?.message ?? result.stderr ?? result.stdout);
+    if (error) assert.match(result.stderr, error);
     return result.stdout;
   };
   const building = join(root, 'sample');
@@ -71,20 +74,46 @@ test('deployment preserves live edits and priority of unselected placements', { 
     );
   await source(false);
   const region = { min: [32, -55, 32] as [number, number, number], max: [36, -54, 33] as [number, number, number] };
-  await writeFile(
-    join(root, 'layout.json'),
-    JSON.stringify({
-      name: 'Tour',
-      spawn: region.min,
-      placements: [
-        { id: 'base', building: './sample', origin: region.min },
-        { id: 'overlay', building: './sample', origin: region.min, params: { overlay: true } },
-      ],
-    }),
-  );
+  const layoutPath = join(root, 'layout.json');
+  const layout = {
+    name: 'Tour',
+    spawn: region.min,
+    placements: [
+      { id: 'overlay', building: './sample', priority: 5, origin: region.min, params: { overlay: true } },
+      { id: 'base', building: './sample', origin: region.min },
+    ],
+  };
+  await writeFile(layoutPath, JSON.stringify(layout));
   run(['import', '--layout', 'layout.json', '--local', '--folder', 'tour']);
   run(['target', 'add', 'dev', '--layout', 'layout.json', '--world', world]);
   run(['deploy', '--adopt']);
+
+  const baselinePath = join(root, '.bewright', 'targets', 'dev', 'base.bin.gz');
+  const adopted = deserialize(gunzipSync(await readFile(baselinePath)));
+  assert.equal(adopted.version, 2);
+  assert.equal(adopted.conflict, 'overwrite');
+  assert.deepEqual(
+    adopted.layers.map((layer: { priority: number }) => layer.priority),
+    [5, 0],
+  );
+  const legacy = gzipSync(
+    serialize({
+      version: 1,
+      world: adopted.world,
+      layers: adopted.layers.map(({ priority: _priority, ...layer }: Record<string, unknown>) => layer),
+    }),
+  );
+  await writeFile(baselinePath, legacy);
+  run(['deploy', '--dry-run'], 1, /Cannot migrate the version 1 baseline.*32,-55,32.*base → overlay/);
+  const migration = JSON.parse(run(['deploy', '--accept-legacy-order', '--dry-run', '--json']));
+  assert.equal(migration.counts.alreadyApplied, 1);
+  assert.deepEqual(await readFile(baselinePath), legacy, 'previewing migration must not rewrite the baseline');
+  run(['deploy', '--accept-legacy-order']);
+  assert.equal(deserialize(gunzipSync(await readFile(baselinePath))).version, 2);
+
+  await writeFile(layoutPath, JSON.stringify({ ...layout, conflict: 'keep' }));
+  run(['deploy', '--only', 'base', '--dry-run'], 1, /overlap policy changed/);
+  await writeFile(layoutPath, JSON.stringify(layout));
 
   const edit = new Structure(false);
   edit.set(34, -55, 32, minecraftBlock('light_blue_stained_glass'));

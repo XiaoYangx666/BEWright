@@ -1,6 +1,6 @@
 # minecraft-data 派生数据来源
 
-`bedrock-registry.json` 由 `node dist/cli/index.js registry generate`（`src/cli/commands/registry.ts`）从锁定的 npm 包 minecraft-data 3.115.0 生成，目标为 Bedrock 1.21.60。保留来源项目、包版本、目标版本、数据哈希和记录数。运行时仅加载这份 JSON，不加载整个 minecraft-data 包。
+`packages/blocks/src/generated/bedrock-registry.json` 由 `node dist/cli/index.js registry generate`（`src/cli/commands/registry.ts`）从锁定的 npm 包 minecraft-data 3.115.0 生成，目标为 Bedrock 1.21.60。构建时从本目录复制到 `packages/blocks/dist/generated/`，供 `@bewright/blocks` 运行时读取。文件保留来源项目、包版本、目标版本、数据哈希和记录数；运行时仅加载这份 JSON，不加载整个 minecraft-data 包。
 
 来源项目：PrismarineJS minecraft-data / node-minecraft-data；包作者字段为 Romain Beaumont。npm 包声明 MIT；上游 README 的 License 段也声明 MIT，并注明部分数据由 wiki.vg、minecraft.gamepedia.com 手工或自动提取，来源许可要求可能影响许可。
 

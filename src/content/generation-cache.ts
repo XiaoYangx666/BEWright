@@ -6,6 +6,7 @@ import { deserialize, serialize } from 'node:v8';
 import { Structure, type StructureSnapshot } from '../core/structure.js';
 import { CACHE_ROOT, PROJECT_ROOT, within } from '../project/paths.js';
 import { TOOL_ROOT } from '../project/context.js';
+import { BEWRIGHT_LIBRARIES } from './package-name.js';
 
 const VERSION = 2;
 type CachedStage = { version: number; fingerprint: string; checksum: string; payload: Uint8Array };
@@ -24,6 +25,10 @@ function sourceFiles(root: string): string[] {
 function dependencies(sources: readonly string[]): string[] {
   return [
     ...sourceFiles(fileURLToPath(new URL('../', import.meta.url))),
+    ...BEWRIGHT_LIBRARIES.flatMap((name) => {
+      const directory = dirname(fileURLToPath(import.meta.resolve(name)));
+      return [join(directory, '..', 'package.json'), ...sourceFiles(directory)];
+    }),
     join(TOOL_ROOT, 'package.json'),
     ...[join(TOOL_ROOT, 'package-lock.json'), join(PROJECT_ROOT, 'package-lock.json')].filter(existsSync),
     ...sources,

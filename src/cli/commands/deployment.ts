@@ -14,6 +14,7 @@ import {
 import { atomicWrite, within } from '../../project/paths.js';
 import {
   applyDeployment,
+  composeDeploymentLayout,
   diffDeployment,
   generateDeploymentLayers,
   planDeployment,
@@ -31,9 +32,11 @@ Register a local Bedrock development target once. When only one target exists, o
 export const DEPLOY_HELP = `bewright deploy [TARGET] --adopt [--content DIR]
 bewright deploy [TARGET] [--only ID[,ID]] [--dry-run] [--on-conflict stop|keep-world|use-source]
                         [--clear-removed] [--backup-dir DIR] [--limit N] [--report FILE] [--json]
+                        [--accept-legacy-order]
 
 Adopt current sources as a starting baseline without writing the world. Later deploys apply source changes
-and preserve unrelated world edits. Conflicts stop the whole plan by default. Close the world before deploying.`;
+and preserve unrelated world edits. Conflicts stop the whole plan by default. Close the world before deploying.
+--accept-legacy-order uses a version 1 baseline's saved overwrite order for a full migration; review with --dry-run.`;
 
 export const DIFF_HELP = `bewright diff [TARGET] [--only ID[,ID]] [--limit N] [--report FILE] [--json]
 
@@ -118,6 +121,7 @@ export async function deployCommand(args: string[]) {
       'clear-removed': json,
       'on-conflict': text,
       'backup-dir': text,
+      'accept-legacy-order': json,
     },
   });
   const policy = values['on-conflict'] ?? 'stop';
@@ -126,7 +130,12 @@ export async function deployCommand(args: string[]) {
   const ids = normalizePlacementIds(values.only);
   if (
     values.adopt &&
-    (ids.length || values['dry-run'] || values['clear-removed'] || values['on-conflict'] || values['backup-dir'])
+    (ids.length ||
+      values['dry-run'] ||
+      values['clear-removed'] ||
+      values['on-conflict'] ||
+      values['backup-dir'] ||
+      values['accept-legacy-order'])
   )
     throw new UsageError('--adopt records the full layout and cannot be combined with write planning options');
   const limit = sampleLimit(values.limit);
@@ -139,6 +148,7 @@ export async function deployCommand(args: string[]) {
     if (values.adopt) {
       if (base) throw new Error(`Target "${target.name}" already has a baseline`);
       const next = await generateDeploymentLayers(layout, contentOptions(values), selected);
+      if (next.conflict === 'error') composeDeploymentLayout(next);
       await writeDeploymentBase(target, next);
       await report(
         { target: target.name, world: target.world, adopted: true, instances: selected },
@@ -148,7 +158,13 @@ export async function deployCommand(args: string[]) {
       return EXIT.ok;
     }
     if (!base) throw new Error(`Run "bewright deploy ${target.name} --adopt" with the starting sources first.`);
-    const next = await generateDeploymentLayers(layout, contentOptions(values), selected, base);
+    const next = await generateDeploymentLayers(
+      layout,
+      contentOptions(values),
+      selected,
+      base,
+      values['accept-legacy-order'],
+    );
     const plan = await planDeployment(target, base, next, { policy, clearRemoved: !!values['clear-removed'], limit });
     const result = {
       target: target.name,
@@ -205,8 +221,8 @@ export async function diffCommand(args: string[]) {
   const layout = await readWorldLayout(target.layout);
   const selected = selectInstances(layout, normalizePlacementIds(values.only));
   const limit = sampleLimit(values.limit);
-  const layers = await generateDeploymentLayers(layout, contentOptions(values), selectInstances(layout, []));
-  const result = await diffDeployment(target, layers, selected, limit);
+  const source = await generateDeploymentLayers(layout, contentOptions(values), selectInstances(layout, []));
+  const result = await diffDeployment(target, source, selected, limit);
   const { same, changed, missing, filled, unowned } = result.counts;
   const groups = result.groups
     .slice(0, 10)
@@ -243,7 +259,8 @@ export async function exportRegionCommand(args: string[]) {
     }
     const layout = await readWorldLayout(target.layout);
     const selected = selectInstances(layout, normalizePlacementIds(values.only));
-    return (await generateDeploymentLayers(layout, contentOptions(values), selected)).map(({ bounds }) => bounds);
+    const { layers } = await generateDeploymentLayers(layout, contentOptions(values), selected);
+    return layers.map(({ bounds }) => bounds);
   })();
   await mkdir(dirname(output), { recursive: true });
   await mkdir(output);

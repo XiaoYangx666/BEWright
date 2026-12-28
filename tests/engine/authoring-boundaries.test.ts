@@ -23,6 +23,8 @@ function runtimeSpecifiers(source: string): string[] {
   return result;
 }
 
+const authoringSource = new URL('../../packages/authoring/src/', import.meta.url);
+
 /** Follow runtime imports/re-exports; type-only contracts do not load their owners. */
 async function runtimeDependencies(entry: string): Promise<Set<string>> {
   const files = new Set<string>();
@@ -35,7 +37,7 @@ async function runtimeDependencies(entry: string): Promise<Set<string>> {
       await visit(new URL(specifier.replace(/\.js$/, '.ts'), url));
     }
   };
-  await visit(new URL(`../../src/authoring/${entry}`, import.meta.url));
+  await visit(new URL(entry, authoringSource));
   return files;
 }
 
@@ -61,18 +63,27 @@ test('field sampling and terrain recipes do not load model mutation or collision
 });
 
 test('authoring internals bypass the compatibility entries when selecting a stage', async () => {
-  const root = new URL('../../src/authoring/', import.meta.url);
+  const root = authoringSource;
   // The scene is a composition entry, just like the public index. Low-level
   // stages still select concrete implementations and never load content/CLI.
   const entries = new Set(['fields.ts', 'waters.ts', 'placement.ts', 'index.ts', 'scene.ts']);
-  const facades = new Set(['fields.ts', 'waters.ts', 'placement.ts'].map((name) => new URL(name, root).href));
   for (const name of await readdir(root, { recursive: true })) {
-    const relative = name.replaceAll('\\', '/');
+    const relative = String(name).replaceAll('\\', '/');
     if (!relative.endsWith('.ts') || entries.has(relative)) continue;
     const url = new URL(relative, root);
     for (const specifier of runtimeSpecifiers(await readFile(url, 'utf8'))) {
-      assert.ok(!facades.has(new URL(specifier.replace(/\.js$/, '.ts'), url).href), `${relative} loads ${specifier}`);
+      assert.ok(specifier !== '../../src/' && !specifier.includes('/src/'), `${relative} loads ${specifier}`);
     }
+  }
+});
+
+test('legacy src/authoring files are thin package re-exports', async () => {
+  const root = new URL('../../src/authoring/', import.meta.url);
+  for (const name of await readdir(root, { recursive: true })) {
+    const relative = String(name).replaceAll('\\', '/');
+    if (!relative.endsWith('.ts')) continue;
+    const source = (await readFile(new URL(relative, root), 'utf8')).trim();
+    assert.match(source, /^export \* from '@bewright\/authoring(?:\/[^']*)?';$/m, relative);
   }
 });
 

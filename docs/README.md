@@ -12,6 +12,7 @@ Agent 从根目录 [AGENTS.md](../AGENTS.md) 开始，再按任务读取。本�
 | [公共创作能力](authoring.md) | 哪些通用几何与校验可复用，坐标如何解释？ |
 | [开始创作](authoring-guide.md) | 一页上手 `createScene`、高频签名、坐标/状态坑与最短命令闭环 |
 | [架构](architecture.md) | 行为属于哪个模块，应定位哪些实现与测试？ |
+| [整体重构计划](world-io-refactor.md) | TypeScript 多包边界、建筑与地图交互、存档迁移顺序和验收条件是什么？ |
 | [放置计划导出](placement-plan.md) | `compilePlacementPlan` 的版本化 JSON 契约与合并规则 |
 | [已有世界区域只读检查](region-inspection.md) | `inspect region` 的区域提取、俯视 SVG、三视图与特殊/不支持数据标记 |
 | [通用区域三视图](region-views.md) | 任意模型的等距、去顶内部与立面切片 PNG 渲染、坐标与颜色约定 |

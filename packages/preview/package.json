@@ -1,0 +1,28 @@
+{
+  "name": "@bewright/preview",
+  "version": "0.0.1",
+  "description": "BEWright camera, voxel meshes, and browser-free region previews",
+  "type": "module",
+  "files": [
+    "dist/"
+  ],
+  "exports": {
+    ".": {
+      "bewright-src": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    },
+    "./*": {
+      "bewright-src": "./src/*.ts",
+      "types": "./dist/*.d.ts",
+      "import": "./dist/*.js"
+    }
+  },
+  "dependencies": {
+    "@bewright/blocks": "workspace:*",
+    "@bewright/core": "workspace:*"
+  },
+  "engines": {
+    "node": ">=23.6"
+  }
+}

@@ -1,0 +1,39 @@
+{
+  "name": "@bewright/world",
+  "version": "0.0.1",
+  "description": "BEWright world-format adapters; Java Anvil new-world export",
+  "type": "module",
+  "files": [
+    "dist/"
+  ],
+  "exports": {
+    ".": {
+      "bewright-src": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    },
+    "./java": {
+      "bewright-src": "./src/java/index.ts",
+      "types": "./dist/java/index.d.ts",
+      "import": "./dist/java/index.js"
+    },
+    "./java/world": {
+      "bewright-src": "./src/java/world.ts",
+      "types": "./dist/java/world.d.ts",
+      "import": "./dist/java/world.js"
+    },
+    "./java/blocks": {
+      "bewright-src": "./src/java/blocks.ts",
+      "types": "./dist/java/blocks.d.ts",
+      "import": "./dist/java/blocks.js"
+    }
+  },
+  "dependencies": {
+    "@bewright/blocks": "workspace:*",
+    "@bewright/core": "workspace:*",
+    "@bewright/structure": "workspace:*"
+  },
+  "engines": {
+    "node": ">=23.6"
+  }
+}

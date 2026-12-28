@@ -2,10 +2,10 @@
   "extends": "../tsconfig.json",
   "compilerOptions": {
     "noEmit": false,
-    "rootDir": "../src",
-    "outDir": "../dist",
+    "rootDir": "..",
+    "outDir": "../cache/ts-build",
     "declaration": true,
     "sourceMap": false
   },
-  "include": ["../src/**/*.ts"]
+  "include": ["../src/**/*.ts", "../packages/*/src/**/*.ts"]
 }

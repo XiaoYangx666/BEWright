@@ -1,0 +1,39 @@
+{
+  "name": "@bewright/structure",
+  "version": "0.0.1",
+  "description": "Inspect, copy, and encode Bedrock .mcstructure templates",
+  "type": "module",
+  "files": [
+    "dist/"
+  ],
+  "exports": {
+    ".": {
+      "bewright-src": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    },
+    "./mcstructure": {
+      "bewright-src": "./src/mcstructure.ts",
+      "types": "./dist/mcstructure.d.ts",
+      "import": "./dist/mcstructure.js"
+    },
+    "./mcstructure-reader": {
+      "bewright-src": "./src/mcstructure-reader.ts",
+      "types": "./dist/mcstructure-reader.d.ts",
+      "import": "./dist/mcstructure-reader.js"
+    },
+    "./nbt": {
+      "bewright-src": "./src/nbt.ts",
+      "types": "./dist/nbt.d.ts",
+      "import": "./dist/nbt.js"
+    }
+  },
+  "dependencies": {
+    "@bewright/blocks": "workspace:*",
+    "@bewright/core": "workspace:*",
+    "prismarine-nbt": "2.8.0"
+  },
+  "engines": {
+    "node": ">=23.6"
+  }
+}

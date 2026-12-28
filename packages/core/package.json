@@ -1,0 +1,39 @@
+{
+  "name": "@bewright/core",
+  "version": "0.0.1",
+  "description": "BEWright voxel models, components, and runtime placement plans",
+  "type": "module",
+  "files": [
+    "dist/"
+  ],
+  "exports": {
+    ".": {
+      "bewright-src": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    },
+    "./structure": {
+      "bewright-src": "./src/structure.ts",
+      "types": "./dist/structure.d.ts",
+      "import": "./dist/structure.js"
+    },
+    "./components": {
+      "bewright-src": "./src/components.ts",
+      "types": "./dist/components.d.ts",
+      "import": "./dist/components.js"
+    },
+    "./geometry-diagnostic": {
+      "bewright-src": "./src/geometry-diagnostic.ts",
+      "types": "./dist/geometry-diagnostic.d.ts",
+      "import": "./dist/geometry-diagnostic.js"
+    },
+    "./placement-plan": {
+      "bewright-src": "./src/placement-plan.ts",
+      "types": "./dist/placement-plan.d.ts",
+      "import": "./dist/placement-plan.js"
+    }
+  },
+  "engines": {
+    "node": ">=23.6"
+  }
+}

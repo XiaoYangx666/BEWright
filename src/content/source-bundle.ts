@@ -7,7 +7,7 @@ import { strToU8, zipSync } from 'fflate';
 import { atomicWrite, within } from '../project/paths.js';
 import type { ContentOptions } from './discover.js';
 import { toolPackageImport } from './package-name.js';
-import { findLayoutBuilding, readWorldLayout } from './world-layout.js';
+import { findLayoutBuilding, layoutTemplatePath, readWorldLayout } from './world-layout.js';
 
 const excluded = (name: string) =>
   /^(?:\.git|node_modules|output|blockwright\.local\.json|\.npmrc|\.env(?:\..*)?)$/i.test(name);
@@ -31,6 +31,7 @@ export async function packSourceLayout(
   const externalImports = new Set<string>();
   const references = new Map<string, string>();
   const buildings = new Set<string>();
+  const templates = new Set<string>();
 
   function archiveName(path: string) {
     if (!within(root, path)) throw new Error(`Source is outside the bundle root ${root}: ${path}`);
@@ -115,6 +116,13 @@ export async function packSourceLayout(
 
   const placements = [];
   for (const placement of layout.placements) {
+    if (placement.template !== undefined) {
+      const path = layoutTemplatePath(layout.path, placement.template);
+      await addFile(path);
+      templates.add(path);
+      placements.push({ ...placement, template: `./${archiveName(path)}` });
+      continue;
+    }
     let reference = references.get(placement.building);
     if (!reference) {
       const building = await findLayoutBuilding(layout.path, placement.building, options.content);
@@ -132,12 +140,12 @@ export async function packSourceLayout(
   for (const path of scanned) await addPackageScope(dirname(path));
 
   const modules = [...externalImports].sort();
-  const packagedLayout = { name: layout.name, spawn: layout.spawn, seed: layout.seed, placements };
+  const packagedLayout = { name: layout.name, spawn: layout.spawn, seed: layout.seed, conflict: layout.conflict, placements };
   files['layout.json'] = strToU8(JSON.stringify(packagedLayout, null, 2) + '\n');
   files['README.md'] = strToU8([
     `# ${layout.name}`,
     '',
-    '编辑 `source/` 中的建筑文件，或在 `layout.json` 中修改坐标、旋转和建筑参数。',
+    '使用 `source/` 中的建筑源码和模板，或在 `layout.json` 中修改坐标、旋转和建筑参数。',
     '安装 BEWright 后，在解压目录预演布局，再去掉 `--dry-run` 生成本地存档。',
     '',
     '```sh',
@@ -153,6 +161,7 @@ export async function packSourceLayout(
     name: layout.name,
     placements: placements.length,
     buildings: buildings.size,
+    templates: templates.size,
     files: Object.keys(files).length,
     bytes: archive.length,
     externalImports: modules,

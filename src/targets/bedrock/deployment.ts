@@ -3,12 +3,17 @@ import { mkdir, mkdtemp, rm, stat } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
-import { inverseTransformPosition, transform } from '../../authoring/transform.js';
+import { composeLayout, inverseTransformPosition, orderLayoutLayers, transform } from '@bewright/core';
 import type { ContentOptions } from '../../content/discover.js';
 import { prepareModel } from '../../content/model.js';
-import { composeWorldLayout, readWorldLayout } from '../../content/world-layout.js';
+import { loadLayoutLayers, readWorldLayout } from '../../content/world-layout.js';
 import { AIR, CHUNK, contains, Structure, type Box, type State, type Vec3 } from '../../core/structure.js';
-import type { DeploymentLayer, DeploymentTarget } from '../../project/deployment-target.js';
+import type {
+  DeploymentBase,
+  DeploymentLayer,
+  DeploymentLayout,
+  DeploymentTarget,
+} from '../../project/deployment-target.js';
 import { CACHE_ROOT, PROJECT_ROOT, WORLD_ROOT, within } from '../../project/paths.js';
 import { minecraftRunning } from './create.js';
 import { equalDeploymentState, forEachModelDifference } from './model-diff.js';
@@ -28,52 +33,97 @@ export async function generateDeploymentLayers(
   layout: Layout,
   content: ContentOptions,
   selected: readonly string[],
-  base?: readonly DeploymentLayer[],
-) {
-  // An omitted instance keeps its deployed layer, including its placement and
-  // priority. Applying a changed instance order is a full-layout operation.
-  if (
-    base &&
-    selected.length < layout.placements.length &&
-    JSON.stringify(base.map(({ id }) => id)) !== JSON.stringify(layout.placements.map(({ id }) => id))
-  )
-    throw new Error('The layout placement list changed. Deploy the full layout to add, remove, or reorder instances.');
+  base?: DeploymentBase,
+  acceptLegacyOrder = false,
+): Promise<DeploymentLayout> {
+  const partial = selected.length < layout.placements.length;
+  if (acceptLegacyOrder && (base?.version !== 1 || partial))
+    throw new Error('--accept-legacy-order requires a full deployment with a version 1 baseline');
+  if (base && partial) {
+    const expected = base.layers.map(({ id, priority }) => [id, priority]);
+    const requested = layout.placements.map(({ id, priority }) => [id, priority]);
+    if (JSON.stringify(expected) !== JSON.stringify(requested) || base.conflict !== layout.conflict)
+      throw new Error('The placement list, priority, or overlap policy changed. Deploy the full layout.');
+  }
+  if (base?.version === 1 && !acceptLegacyOrder) verifyLegacyOrder(base, layout);
+
+  const prepared = selected.length
+    ? await loadLayoutLayers(layout, { edition: 'bedrock', content, only: selected, skipAir: false })
+    : [];
+  const byId = new Map(prepared.map((layer) => [layer.id, layer]));
   const layers: DeploymentLayer[] = [];
   for (const placement of layout.placements) {
-    if (!selected.includes(placement.id)) {
-      if (base) layers.push(base.find(({ id }) => id === placement.id)!);
+    const layer = byId.get(placement.id);
+    if (!layer) {
+      if (base) layers.push(base.layers.find(({ id }) => id === placement.id)!);
       continue;
     }
-    const {
-      world,
-      placements: [result],
-    } = await composeWorldLayout(
-      { ...layout, placements: [placement] },
-      {
-        edition: 'bedrock',
-        content,
-        only: [],
-        skipAir: false,
-        meshVersions: false,
-        allowEmpty: true,
-      },
-    );
+    const world = new Structure(false);
+    layer.forEachCell((x, y, z, state) => world.set(x, y, z, state));
     layers.push({
       id: placement.id,
       world,
-      bounds: result.bounds,
-      offset: result.offset,
+      bounds: layer.bounds,
+      offset: layer.offset,
       rotation: placement.rotation,
+      priority: placement.priority,
     });
   }
-  return layers;
+  return { conflict: layout.conflict, layers };
 }
 
-function combined(layers: readonly DeploymentLayer[]) {
-  const world = new Structure(false);
-  for (const layer of layers) world.paste(layer.world, [0, 0, 0]);
-  if (world.chunks.size === 0) return world;
-  return prepareModel(world, enclosingBox(layers.map(({ bounds }) => bounds)), { connections: 'bedrock' });
+export function composeDeploymentLayout({ layers, conflict }: DeploymentLayout) {
+  const { world, bounds } = composeLayout(
+    layers.map(({ id, priority, world }) => ({
+      id,
+      priority,
+      forEachCell: (visit) => world.forEach((x, y, z, state) => visit(x, y, z, world.palette[state]!)),
+    })),
+    { conflict, meshVersions: false, trackOwnership: false },
+  );
+  if (bounds) prepareModel(world, bounds, { connections: 'bedrock' });
+  const ordered = orderLayoutLayers(layers, conflict);
+  if (conflict !== 'keep') ordered.reverse();
+  return {
+    world,
+    ownerAt: (position: Vec3) => ordered.find((layer) => layer.world.getId(...position) !== 0),
+  };
+}
+
+function verifyLegacyOrder(base: DeploymentBase, layout: Layout) {
+  const priorities = new Map(layout.placements.map(({ id, priority }) => [id, priority]));
+  const layers = base.layers.map((layer) => ({ ...layer, priority: priorities.get(layer.id) ?? 0 }));
+  if (layout.conflict === 'overwrite' && layers.every(({ priority }) => priority === 0)) return;
+  const legacy = composeDeploymentLayout(base);
+  const nextAction =
+    'Review a full deploy with --accept-legacy-order --dry-run to use the saved ordering as the baseline.';
+  let candidate;
+  try {
+    candidate = composeDeploymentLayout({ conflict: layout.conflict, layers });
+  } catch (error) {
+    throw new Error(`Cannot migrate the version 1 baseline: ${(error as Error).message}. ${nextAction}`, {
+      cause: error,
+    });
+  }
+  let difference: Vec3 | undefined;
+  forEachModelDifference(legacy.world, candidate.world, {
+    equal: equalDeploymentState,
+    onDifference(x, y, z) {
+      difference ??= [x, y, z];
+    },
+  });
+  legacy.world.forEach((x, y, z) => {
+    if (difference) return;
+    const position: Vec3 = [x, y, z];
+    if (legacy.ownerAt(position)?.id !== candidate.ownerAt(position)?.id) difference = position;
+  });
+  if (difference) {
+    const from = legacy.ownerAt(difference)?.id ?? 'VOID';
+    const to = candidate.ownerAt(difference)?.id ?? 'VOID';
+    throw new Error(
+      `Cannot migrate the version 1 baseline: the current overlap policy changes the result at ${difference.join(',')} (${from} → ${to}). ${nextAction}`,
+    );
+  }
 }
 
 function enclosingBox(boxes: readonly Box[]): Box {
@@ -88,10 +138,8 @@ function enclosingBox(boxes: readonly Box[]): Box {
   return { min, max };
 }
 
-function location(layers: readonly DeploymentLayer[], position: Vec3) {
-  const layer =
-    layers.findLast(({ world }) => world.getId(...position)) ??
-    layers.findLast(({ bounds }) => contains(bounds, ...position));
+function location(layers: readonly DeploymentLayer[], position: Vec3, owner?: DeploymentLayer) {
+  const layer = owner ?? layers.findLast(({ bounds }) => contains(bounds, ...position));
   return layer
     ? {
         position,
@@ -103,13 +151,14 @@ function location(layers: readonly DeploymentLayer[], position: Vec3) {
 
 export async function diffDeployment(
   target: DeploymentTarget,
-  layers: DeploymentLayer[],
+  layout: DeploymentLayout,
   selected: readonly string[],
   limit: number,
 ) {
+  const { layers } = layout;
   const scope = layers.filter(({ id }) => selected.includes(id));
   const regions = scope.map(({ bounds }) => bounds);
-  const source = combined(layers);
+  const { world: source, ownerAt } = composeDeploymentLayout(layout);
   const live = await readWorldBlocks(target.world, regions);
   const counts = { same: 0, changed: 0, missing: 0, filled: 0, unowned: 0 };
   type Kind = Exclude<keyof typeof counts, 'same'>;
@@ -122,8 +171,10 @@ export async function diffDeployment(
     const group = groups.get(key);
     if (group) group.cells++;
     else groups.set(key, { kind, source: expected?.name ?? null, world: actual.name, cells: 1 });
-    if (samples[kind].length < limit)
-      samples[kind].push({ ...location(expected ? layers : scope, position), source: expected, world: actual });
+    if (samples[kind].length < limit) {
+      const where = expected ? location(layers, position, ownerAt(position)) : location(scope, position);
+      samples[kind].push({ ...where, source: expected, world: actual });
+    }
   };
   source.forEach((x, y, z, id) => {
     if (!regions.some((region) => contains(region, x, y, z))) return;
@@ -153,12 +204,12 @@ export async function diffDeployment(
 
 export async function planDeployment(
   target: DeploymentTarget,
-  base: readonly DeploymentLayer[],
-  next: readonly DeploymentLayer[],
+  base: DeploymentLayout,
+  next: DeploymentLayout,
   { policy, clearRemoved, limit }: { policy: ConflictPolicy; clearRemoved: boolean; limit: number },
 ) {
-  const before = combined(base);
-  const after = combined(next);
+  const { world: before, ownerAt: ownerBefore } = composeDeploymentLayout(base);
+  const { world: after, ownerAt: ownerAfter } = composeDeploymentLayout(next);
   const changes = new Structure(false);
   let released = 0;
   forEachModelDifference(before, after, {
@@ -194,7 +245,7 @@ export async function planDeployment(
       counts.conflicts++;
       if (conflicts.length < limit)
         conflicts.push({
-          ...location(after.getId(x, y, z) ? next : base, [x, y, z]),
+          ...location(next.layers, [x, y, z], ownerAfter([x, y, z]) ?? ownerBefore([x, y, z])),
           before: old,
           source,
           world: actual,

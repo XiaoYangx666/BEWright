@@ -1,21 +1,36 @@
-import { readFile } from 'node:fs/promises';
+import { readFile, stat } from 'node:fs/promises';
 import { dirname, resolve } from 'node:path';
-import { transform, transformBox, transformPosition, transformState, type Rotation } from '../authoring/transform.js';
-import { assertBox, block, Structure, type Vec3 } from '../core/structure.js';
+import { forEachPlacedCell } from '@bewright/blocks/placement';
+import {
+  AIR,
+  composeLayout,
+  locateBox,
+  orderLayoutLayers,
+  type Box,
+  type LayoutConflict,
+  type LayoutLayer,
+  type Rotation,
+  type Structure,
+  type Vec3,
+} from '@bewright/core';
 import { resolveBuildingArgs, resolveTilePlan, type BuildingArgs } from './definition.js';
 import { findBuilding, type ContentOptions } from './discover.js';
 import { loadBuilding, type LoadedBuilding } from './load.js';
 import { buildModel } from './model.js';
 
-type LayoutConflictPolicy = 'overwrite' | 'keep' | 'error';
-
 type Placement = {
   id: string;
-  building: string;
   origin: Vec3;
   rotation: Rotation;
   priority: number;
-  params: BuildingArgs;
+} & (
+  { building: string; template?: never; params: BuildingArgs } | { template: string; building?: never; params?: never }
+);
+
+type LocatedLayer = LayoutLayer & {
+  placement: Placement;
+  bounds: Box;
+  offset: Vec3;
 };
 
 function object(value: unknown, label: string, fields?: string[]): Record<string, unknown> {
@@ -49,7 +64,7 @@ export async function readWorldLayout(file: string) {
   const spawn = coordinates(layout.spawn, 'layout.spawn');
   const seed = layout.seed === undefined ? 0 : layout.seed;
   if (typeof seed !== 'number' || !Number.isSafeInteger(seed)) throw new Error('layout.seed must be an integer');
-  const conflict = (layout.conflict === undefined ? 'overwrite' : layout.conflict) as LayoutConflictPolicy;
+  const conflict = (layout.conflict === undefined ? 'overwrite' : layout.conflict) as LayoutConflict;
   if (conflict !== 'overwrite' && conflict !== 'keep' && conflict !== 'error')
     throw new Error('layout.conflict must be "overwrite", "keep", or "error"');
   if (!Array.isArray(layout.placements) || !layout.placements.length)
@@ -57,11 +72,12 @@ export async function readWorldLayout(file: string) {
   const ids = new Set<string>();
   const placements = layout.placements.map((value, index): Placement => {
     const label = `layout.placements[${index}]`;
-    const item = object(value, label, ['id', 'building', 'origin', 'rotation', 'priority', 'params']);
+    const item = object(value, label, ['id', 'building', 'template', 'origin', 'rotation', 'priority', 'params']);
     const id = string(item.id, `${label}.id`);
     if (ids.has(id)) throw new Error(`Duplicate placement id: ${id}`);
     ids.add(id);
-    const building = string(item.building, `${label}.building`);
+    if (Object.hasOwn(item, 'building') === Object.hasOwn(item, 'template'))
+      throw new Error(`${label} must specify exactly one of "building" or "template"`);
     const origin = coordinates(item.origin, `${label}.origin`);
     const rotation = item.rotation === undefined ? 0 : item.rotation;
     if (rotation !== 0 && rotation !== 90 && rotation !== 180 && rotation !== 270)
@@ -69,6 +85,14 @@ export async function readWorldLayout(file: string) {
     const priority = item.priority === undefined ? 0 : item.priority;
     if (typeof priority !== 'number' || !Number.isFinite(priority))
       throw new Error(`${label}.priority must be a finite number`);
+    if (Object.hasOwn(item, 'template')) {
+      const template = string(item.template, `${label}.template`);
+      if (!template.toLowerCase().endsWith('.mcstructure'))
+        throw new Error(`${label}.template must name a .mcstructure file`);
+      if (Object.hasOwn(item, 'params')) throw new Error(`${label}.params is only supported for building placements`);
+      return { id, template, origin, rotation, priority };
+    }
+    const building = string(item.building, `${label}.building`);
     const overrides = item.params === undefined ? {} : object(item.params, `${label}.params`);
     const params: Record<string, number | string | boolean> = Object.create(null);
     for (const [key, value] of Object.entries(overrides)) {
@@ -89,6 +113,10 @@ export function findLayoutBuilding(layoutPath: string, reference: string, option
   return findBuilding(source, options);
 }
 
+export function layoutTemplatePath(layoutPath: string, reference: string) {
+  return resolve(dirname(layoutPath), reference);
+}
+
 /** Accept repeatable and comma-separated placement ids (`--only a --only b,c`). */
 export function normalizePlacementIds(values: readonly string[] | undefined) {
   return [
@@ -101,126 +129,122 @@ export function normalizePlacementIds(values: readonly string[] | undefined) {
   ];
 }
 
-export async function composeWorldLayout(
+export async function loadLayoutLayers(
   layout: Awaited<ReturnType<typeof readWorldLayout>>,
   options: {
     edition: 'bedrock' | 'java';
     content: ContentOptions;
-    only: string[];
-    except?: string[];
+    only: readonly string[];
+    except?: readonly string[];
     skipAir: boolean;
-    /** Off for one-shot imports: incremental preview bookkeeping is pure overhead. */
-    meshVersions?: boolean;
-    allowEmpty?: boolean;
   },
 ) {
   const selected = new Set(options.only);
   const excluded = new Set(options.except ?? []);
   for (const id of [...selected, ...excluded])
     if (!layout.placements.some((placement) => placement.id === id)) throw new Error(`Unknown placement id: ${id}`);
-  const world = new Structure(options.meshVersions ?? true);
   const loaded = new Map<string, LoadedBuilding>();
-  const min: Vec3 = [Infinity, Infinity, Infinity];
-  const max: Vec3 = [-Infinity, -Infinity, -Infinity];
-  const conflict: LayoutConflictPolicy = layout.conflict ?? 'overwrite';
-  const ordered = layout.placements
-    .map((placement, index) => ({ placement, index }))
-    .sort((a, b) =>
-      conflict === 'keep'
-        ? (b.placement.priority ?? 0) - (a.placement.priority ?? 0) || a.index - b.index
-        : (a.placement.priority ?? 0) - (b.placement.priority ?? 0) || a.index - b.index,
-    )
-    .map(({ placement }) => placement);
-  const ownerByCell = conflict === 'error' ? new Map<string, string>() : null;
-  const results = [];
-  let cells = 0;
-  let explicitAir = 0;
-  for (const placement of ordered) {
+  const templates = new Map<string, { size: Vec3; structure: Structure }>();
+  const conflict = layout.conflict ?? 'overwrite';
+  const layers: LocatedLayer[] = [];
+  for (const placement of orderLayoutLayers(layout.placements, conflict)) {
     if (selected.size && !selected.has(placement.id)) continue;
     if (excluded.has(placement.id)) continue;
-    const reference = placement.building;
-    let source = loaded.get(reference);
-    if (!source) {
-      source = await loadBuilding(await findLayoutBuilding(layout.path, reference, options.content));
-      loaded.set(reference, source);
+    const { id, priority } = placement;
+    let region: Box;
+    let getModel: () => Structure;
+    let reference: Placement;
+    if (placement.template !== undefined) {
+      const path = layoutTemplatePath(layout.path, placement.template);
+      let template = templates.get(path);
+      if (!template) {
+        try {
+          if (!(await stat(path)).isFile()) throw new Error('Expected a regular template file');
+          const { openMcstructure } = await import('@bewright/structure');
+          template = openMcstructure(await readFile(path)).toModel();
+          templates.set(path, template);
+        } catch (error) {
+          const message = error instanceof Error ? error.message : String(error);
+          throw new Error(`Placement "${id}": cannot use template "${placement.template}": ${message}`, {
+            cause: error,
+          });
+        }
+      }
+      const { size, structure } = template;
+      region = { min: [0, 0, 0], max: size };
+      getModel = () => structure;
+      reference = placement;
+    } else {
+      let source = loaded.get(placement.building);
+      if (!source) {
+        source = await loadBuilding(await findLayoutBuilding(layout.path, placement.building, options.content));
+        loaded.set(placement.building, source);
+      }
+      const { definition } = source;
+      if (!(definition.editions ?? ['bedrock']).includes(options.edition))
+        throw new Error(`Placement "${id}": ${definition.id} does not declare the ${options.edition} edition`);
+      const params = resolveBuildingArgs(definition.params, placement.params);
+      region =
+        (options.edition === 'bedrock'
+          ? resolveTilePlan(definition.tiles, definition.bounds)?.placement.region
+          : undefined) ?? definition.bounds;
+      getModel = () => buildModel(definition, params).world;
+      reference = { ...placement, building: definition.id, params };
     }
-    const { definition } = source;
-    if (!(definition.editions ?? ['bedrock']).includes(options.edition))
-      throw new Error(`Placement "${placement.id}": ${definition.id} does not declare the ${options.edition} edition`);
-    const params = resolveBuildingArgs(definition.params, placement.params);
-    const model = buildModel(definition, params).world;
-    const region =
-      (options.edition === 'bedrock'
-        ? resolveTilePlan(definition.tiles, definition.bounds)?.placement.region
-        : undefined) ?? definition.bounds;
-    assertBox(region);
-    const spec = transform(placement.rotation);
-    const rotated = transformBox(region, spec);
-    const offset = placement.origin.map((value, axis) => value - rotated.min[axis]) as Vec3;
-    const bounds = { min: placement.origin, max: rotated.max.map((value, axis) => value + offset[axis]) as Vec3 };
+    const mapping = locateBox(region, { at: placement.origin, rotation: placement.rotation });
+    const { bounds, offset } = mapping;
     if (bounds.max.some((value) => !isWorldCoordinate(value - 1)))
       throw new Error(`Placement "${placement.id}" exceeds the world coordinate range`);
-    const palette = new Map<number, number>();
-    const identity = spec.rotation === 0 && spec.mirror === 'none';
-    let placed = 0;
-    let overlaps = 0;
-    let skipped = 0;
-    model.forEach((x, y, z, id) => {
-      const state = model.palette[id]!;
-      const air = state.name === 'minecraft:air';
-      if (air && options.skipAir) return;
-      // Unrotated placements dominate layout imports; skip the per-cell tuple
-      // that transformPosition would allocate for a plain translation.
-      let px: number, py: number, pz: number;
-      if (identity) {
-        px = x + offset[0];
-        py = y + offset[1];
-        pz = z + offset[2];
-      } else {
-        const point = transformPosition([x, y, z], spec, [0, 0, 0], offset);
-        [px, py, pz] = point;
-      }
-      if (py < -64 || py > 319)
-        throw new Error(`Placement "${placement.id}" exceeds the Overworld Y range -64..319 at ${px},${py},${pz}`);
-      let mapped = palette.get(id);
-      if (mapped === undefined) {
-        const { states, untransformed, remapped } = transformState(state, spec);
-        if (untransformed.length)
-          throw new Error(`Placement "${placement.id}": cannot rotate ${state.name} state ${untransformed.join(', ')}`);
-        mapped = world.intern(remapped ? block(state.name, states) : state);
-        palette.set(id, mapped);
-      }
-      const previousId = world.getId(px, py, pz);
-      if (previousId) {
-        overlaps++;
-        if (conflict === 'error') {
-          const previousOwner = ownerByCell?.get(`${px},${py},${pz}`) ?? 'an earlier placement';
-          throw new Error(
-            `Placement "${placement.id}" conflicts with "${previousOwner}" at ${px},${py},${pz} (layout.conflict="error")`,
-          );
-        }
-        if (conflict === 'keep') {
-          skipped++;
-          return;
-        }
-        if (world.palette[previousId]?.name === 'minecraft:air') explicitAir--;
-      } else {
-        cells++;
-      }
-      if (air) explicitAir++;
-      world.setId(px, py, pz, mapped);
-      if (ownerByCell) ownerByCell.set(`${px},${py},${pz}`, placement.id);
-      placed++;
-      if (px < min[0]) min[0] = px;
-      if (py < min[1]) min[1] = py;
-      if (pz < min[2]) min[2] = pz;
-      if (px + 1 > max[0]) max[0] = px + 1;
-      if (py + 1 > max[1]) max[1] = py + 1;
-      if (pz + 1 > max[2]) max[2] = pz + 1;
-    }, region);
-    results.push({ ...placement, building: definition.id, params, bounds, offset, cells: placed, overlaps, skipped });
+    layers.push({
+      id,
+      priority,
+      placement: reference,
+      bounds,
+      offset,
+      forEachCell: (visit) =>
+        forEachPlacedCell(getModel(), region, { ...mapping, id }, (x, y, z, state) => {
+          if (options.skipAir && state.name === AIR.name) return;
+          if (y < -64 || y > 319)
+            throw new Error(`Placement "${id}" exceeds the Overworld Y range -64..319 at ${x},${y},${z}`);
+          visit(x, y, z, state);
+        }),
+    });
   }
+  return layers;
+}
+
+export async function composeWorldLayout(
+  layout: Awaited<ReturnType<typeof readWorldLayout>>,
+  options: Parameters<typeof loadLayoutLayers>[1] & {
+    /** Off for one-shot imports: incremental preview bookkeeping is pure overhead. */
+    meshVersions?: boolean;
+    allowEmpty?: boolean;
+  },
+) {
+  const conflict = layout.conflict ?? 'overwrite';
+  const layers = await loadLayoutLayers(layout, options);
+  const references = new Map(layers.map((layer) => [layer.id, layer]));
+  const {
+    world,
+    bounds,
+    layers: results,
+    cells,
+    explicitAir,
+  } = composeLayout(layers, {
+    conflict,
+    meshVersions: options.meshVersions,
+    trackOwnership: false,
+  });
   if (!cells && !options.allowEmpty) throw new Error('Selected placements contain no blocks to write');
-  const bounds = { min, max };
-  return { world, bounds, conflict, placements: results, cells, explicitAir };
+  return {
+    world,
+    bounds: bounds ?? { min: [Infinity, Infinity, Infinity] as Vec3, max: [-Infinity, -Infinity, -Infinity] as Vec3 },
+    conflict,
+    placements: results.map((result) => {
+      const { placement, bounds, offset } = references.get(result.id)!;
+      return { ...placement, bounds, offset, ...result };
+    }),
+    cells,
+    explicitAir,
+  };
 }

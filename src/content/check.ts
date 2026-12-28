@@ -22,7 +22,7 @@ import { resolveBuildingArgs, type BuildingArgs, type BuildingDefinition, type B
 import type { LoadedBuilding } from './load.js';
 
 /**
- * 生成模型并跑诊断。`bewright check` 与 `bewright build` 都走这一条路径，
+ * 生成模型并跑诊断。`bewright check`、`bewright build` 与 Bedrock 建筑导出都走这一条路径，
  * 保证"检查的就是这一次生成的模型"，不做二次生成、不依赖生成时的乐观判断。
  */
 
@@ -62,6 +62,16 @@ export type ModelCheckSummary = Readonly<{
   diagnostics: readonly Diagnostic[];
   ms: number;
 }>;
+
+/** Whether this result forbids publishing a generated model. */
+export function checkBlocksOutput(check: ModelCheckSummary, strict = false): boolean {
+  return (
+    check.counts.error > 0 ||
+    check.counts.unknown > 0 ||
+    (strict && check.counts.warning > 0) ||
+    check.status === 'failed'
+  );
+}
 
 /** Strings the framework itself emits for "cannot decide" conditions. */
 const UNKNOWN_HINTS = [/collision shape not supported/, /unknown/i, /无法判定/, /not supported/];

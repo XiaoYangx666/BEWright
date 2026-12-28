@@ -13,7 +13,7 @@ import { blockGallery } from '../fixtures/block-gallery.js';
 
 export const REGISTRY_HELP = `bewright registry generate|verify
 
-  generate   rebuild src/blocks/generated/bedrock-registry.json from minecraft-data
+  generate   rebuild packages/blocks/src/generated/bedrock-registry.json from minecraft-data
   verify     export the gallery plus every default state and re-read it independently`;
 
 async function generate() {
@@ -97,7 +97,7 @@ async function generate() {
     notes:
       'Collision evidence includes Java-derived data; never use it alone as visual geometry. Source has no per-block representative colors.',
   };
-  const dir = join(PROJECT_ROOT, 'src', 'blocks', 'generated');
+  const dir = join(PROJECT_ROOT, 'packages', 'blocks', 'src', 'generated');
   await mkdir(dir, { recursive: true });
   await writeFile(join(dir, 'bedrock-registry.json'), JSON.stringify({ source, boundingBoxes, blocks }) + '\n');
   console.log(

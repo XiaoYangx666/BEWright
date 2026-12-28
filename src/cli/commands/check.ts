@@ -2,7 +2,7 @@ import { parseArgs } from 'node:util';
 import { resolve } from 'node:path';
 import { findBuilding } from '../../content/discover.js';
 import { loadBuilding } from '../../content/load.js';
-import { runModelBuild } from '../../content/check.js';
+import { checkBlocksOutput, runModelBuild } from '../../content/check.js';
 import { PROJECT_ROOT, atomicWrite, within } from '../../project/paths.js';
 import { formatDiagnostics, type Severity } from '../../authoring/diagnostic-core.js';
 import { hasAuthoringChecks } from '../../authoring/model-checks.js';
@@ -68,7 +68,6 @@ export async function checkCommand(argv: string[]): Promise<number> {
 
   const counts = check.counts;
   const errors = counts.error;
-  const warnings = counts.warning;
   const unknowns = counts.unknown;
   const strict = Boolean(values.strict);
   // A check that never ran is never a pass; the CLI says so explicitly.
@@ -77,7 +76,7 @@ export async function checkCommand(argv: string[]): Promise<number> {
       ? 'failed'
       : unknowns > 0
         ? 'unknown'
-        : strict && warnings > 0
+        : checkBlocksOutput(check, strict)
           ? 'failed'
           : !check.executed
             ? check.status === 'none'

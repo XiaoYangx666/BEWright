@@ -1,0 +1,72 @@
+{
+  "name": "@bewright/blocks",
+  "version": "0.0.1",
+  "description": "BEWright Bedrock block states, connections, shapes, and materials",
+  "type": "module",
+  "files": [
+    "dist/"
+  ],
+  "exports": {
+    ".": {
+      "bewright-src": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    },
+    "./target": {
+      "bewright-src": "./src/target.ts",
+      "types": "./dist/target.d.ts",
+      "import": "./dist/target.js"
+    },
+    "./registry": {
+      "bewright-src": "./src/registry.ts",
+      "types": "./dist/registry.d.ts",
+      "import": "./dist/registry.js"
+    },
+    "./connections": {
+      "bewright-src": "./src/connections.ts",
+      "types": "./dist/connections.d.ts",
+      "import": "./dist/connections.js"
+    },
+    "./materials": {
+      "bewright-src": "./src/materials.ts",
+      "types": "./dist/materials.d.ts",
+      "import": "./dist/materials.js"
+    },
+    "./shapes": {
+      "bewright-src": "./src/shapes.ts",
+      "types": "./dist/shapes.d.ts",
+      "import": "./dist/shapes.js"
+    },
+    "./bedrock-pack": {
+      "bewright-src": "./src/bedrock-pack.ts",
+      "types": "./dist/bedrock-pack.d.ts",
+      "import": "./dist/bedrock-pack.js"
+    },
+    "./pack-files": {
+      "bewright-src": "./src/pack-files.ts",
+      "types": "./dist/pack-files.d.ts",
+      "import": "./dist/pack-files.js"
+    },
+    "./support-types": {
+      "bewright-src": "./src/support-types.ts",
+      "types": "./dist/support-types.d.ts",
+      "import": "./dist/support-types.js"
+    },
+    "./transform": {
+      "bewright-src": "./src/transform.ts",
+      "types": "./dist/transform.d.ts",
+      "import": "./dist/transform.js"
+    },
+    "./placement": {
+      "bewright-src": "./src/placement.ts",
+      "types": "./dist/placement.d.ts",
+      "import": "./dist/placement.js"
+    }
+  },
+  "dependencies": {
+    "@bewright/core": "workspace:*"
+  },
+  "engines": {
+    "node": ">=23.6"
+  }
+}

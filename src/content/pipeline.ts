@@ -3,36 +3,26 @@ import { join, relative, resolve } from 'node:path';
 import { performance } from 'node:perf_hooks';
 import { Structure, type Box } from '../core/structure.js';
 import type { Components } from '../core/components.js';
-import { meshDiagnostics, type MeshData, type MeshDiagnostic } from '../mesh/mesher.js';
-import { sceneMesher } from '../mesh/scene.js';
-import { LightField } from '../mesh/light.js';
-import { lightWorldHash, readLightCache, writeLightCache } from '../mesh/light-cache.js';
-import {
-  MESH_CACHE_VERSION,
-  cachedViewUsable,
-  chunkOrigin,
-  meshChunkPrefix,
-  meshFingerprint,
-  meshConfigFingerprint,
-  meshWorldSignature,
-  pruneMeshCache,
-  readMeshCacheDir,
-  writeMeshCacheIndex,
-  writePackedMeshes,
-  type CachedView,
-  type MeshCacheIndex,
-} from '../mesh/cache.js';
+import type { MeshData, MeshDiagnostic } from '../mesh/mesher.js';
+import type { CachedView, MeshCacheIndex } from '../mesh/cache.js';
+import type { LightField as WorldLightField } from '../mesh/light.js';
 import {
   DEFAULT_MCSTRUCTURE_FORMAT_VERSION,
   exportMcstructure,
   type McstructureFormatVersion,
-} from '../targets/bedrock/mcstructure.js';
+} from '../structure/mcstructure.js';
 import { modelSession } from './model.js';
 import { TARGET } from '../blocks/target.js';
 import { atomicWrite, manifest, within } from '../project/paths.js';
 import { DEFAULT_PROJECT, type ProjectContext } from '../project/context.js';
 import { mergeDiagnostics, countSeverities, type Diagnostic } from '../authoring/diagnostic-core.js';
-import { generateModel, runModelCheck, type GeneratedModel, type ModelCheckSummary } from './check.js';
+import {
+  checkBlocksOutput,
+  generateModel,
+  runModelCheck,
+  type GeneratedModel,
+  type ModelCheckSummary,
+} from './check.js';
 import {
   resolveTilePlan,
   resolveBuildingArgs,
@@ -110,6 +100,8 @@ export type BuildRequest = Readonly<{
   cacheDir?: string;
   /** Run the building's own check(); on by default. */
   check?: boolean;
+  /** Treat check warnings as publication blockers. */
+  strict?: boolean;
   /** Write Bedrock structure files (.mcstructure / tiles / assembly.json); off by default. */
   export?: boolean;
   /** `.mcstructure` layout version to write; 1 (broadest client support) by default. */
@@ -164,56 +156,55 @@ function defaultViews(definition: BuildingDefinition): readonly BuildingView[] {
   return definition.views?.length ? definition.views : [{ name: definition.id, view: 'iso' }];
 }
 
-/**
- * The single generation pipeline shared by every building:
- * generate -> per-view meshing -> optional Bedrock export (structure files are
- * opt-in) -> the building's own check -> scenes/report/manifest artifacts.
- *
- * Generation and checking go through `content/check.ts`, so `bewright build` and
- * `bewright check` inspect the very model this run produced — never a second build.
- */
-export async function runBuild(loaded: LoadedBuilding, request: BuildRequest = {}): Promise<BuildResult> {
-  const { definition } = loaded;
-  const project = request.project ?? DEFAULT_PROJECT;
-  const managedOutput = request.buildingOutput === true && request.artifactDir === undefined;
-  const artifactDir = managedOutput
-    ? await buildingOutputDir(loaded, request.export ? 'bedrock' : 'diagnostics', project)
-    : outputDir(project, request.artifactDir ?? definition.artifacts, join(project.artifacts, definition.id));
-  const cacheDir = outputDir(
-    project,
-    request.cacheDir ?? definition.cache,
-    join(project.cache, 'meshes', definition.id),
-  );
-  const runCheck = request.check !== false;
-  const writeMetadata = request.writeMetadata !== false;
-  const started = Date.now();
+export function runBuild(loaded: LoadedBuilding, request: BuildRequest = {}): Promise<BuildResult> {
+  return runPipeline(loaded, request, true);
+}
 
-  await mkdir(cacheDir, { recursive: true });
+/** Generate and check once, then publish structure files without preparing any views. */
+export function runStructureExport(
+  loaded: LoadedBuilding,
+  request: Omit<BuildRequest, 'export' | 'cacheDir'> = {},
+): Promise<BuildResult> {
+  return runPipeline(loaded, { ...request, export: true }, false);
+}
 
-  const resolvedArgs = request.args ?? resolveBuildingArgs(definition.params);
-  const viewModels = modelSession(definition, resolvedArgs);
-  const generated: GeneratedModel = generateModel(
-    definition,
+async function buildViews(
+  definition: BuildingDefinition,
+  { world, bounds }: GeneratedModel,
+  viewModels: ReturnType<typeof modelSession>,
+  project: ProjectContext,
+  cacheDir: string,
+) {
+  const [
+    { meshDiagnostics },
+    { sceneMesher },
+    { LightField },
+    { lightWorldHash, readLightCache, writeLightCache },
     {
-      args: resolvedArgs,
-      check: runCheck,
+      MESH_CACHE_VERSION,
+      cachedViewUsable,
+      chunkOrigin,
+      meshChunkPrefix,
+      meshFingerprint,
+      meshConfigFingerprint,
+      meshWorldSignature,
+      pruneMeshCache,
+      readMeshCacheDir,
+      writeMeshCacheIndex,
+      writePackedMeshes,
     },
-    () => {
-      const source = viewModels.generate();
-      // An explicitly shared main builder still runs once. Prepare its alternate
-      // regions before the authoritative model's full-bounds derivation.
-      for (const view of defaultViews(definition))
-        if (view.build === definition.build) viewModels.preview(source.world, view.region ?? definition.bounds);
-      return source;
-    },
-  );
-  const { world, components, args, inspect, bounds } = generated;
-  const generateMs = generated.generateMs;
-  let light: LightField | undefined;
+  ] = await Promise.all([
+    import('../mesh/mesher.js'),
+    import('../mesh/scene.js'),
+    import('../mesh/light.js'),
+    import('../mesh/light-cache.js'),
+    import('../mesh/cache.js'),
+  ]);
+  await mkdir(cacheDir, { recursive: true });
+  let light: WorldLightField | undefined;
   let lightMs = 0;
   let lightCacheMs = 0;
   let lightSource: 'computed' | 'restored' | 'unused' = 'unused';
-  let t = performance.now();
   const cached = await readMeshCacheDir(cacheDir);
   const cacheIndex: MeshCacheIndex = { version: MESH_CACHE_VERSION, views: {} };
   const worldSignature = meshWorldSignature(world);
@@ -257,7 +248,7 @@ export async function runBuild(loaded: LoadedBuilding, request: BuildRequest = {
   /** Fingerprint -> mesh already produced in this run; identical views share it. */
   const produced = new Map<string, CachedView>();
 
-  t = performance.now();
+  const t = performance.now();
   for (const view of defaultViews(definition)) {
     const region = view.region ?? bounds;
     const targetWorld = view.build ? viewModels.preview(viewModels.generate(view.build).world, region) : world;
@@ -363,40 +354,39 @@ export async function runBuild(loaded: LoadedBuilding, request: BuildRequest = {
   }
   await writeMeshCacheIndex(cacheDir, cacheIndex);
   await pruneMeshCache(cacheDir, cached.files, cacheIndex);
+  return { scenes, builtViews, meshDiagnosticsByView, meshMs, lightMs, lightCacheMs, lightSource };
+}
 
+async function publishStructures(
+  { world, bounds }: GeneratedModel,
+  definition: BuildingDefinition,
+  request: BuildRequest,
+  artifactDir: string,
+  managedOutput: boolean,
+  structureVersion: McstructureFormatVersion,
+  files: string[],
+) {
   const volume = (bounds.max[0] - bounds.min[0]) * (bounds.max[1] - bounds.min[1]) * (bounds.max[2] - bounds.min[2]);
   const resolvedTiles = request.tiles === false ? null : resolveTilePlan(definition.tiles, bounds);
-  const files: string[] = [];
-  if (writeMetadata) {
-    const sceneFile = join(artifactDir, 'scenes.json');
-    await atomicWrite(sceneFile, JSON.stringify(scenes, null, 2));
-    files.push(sceneFile);
-  }
-
-  t = performance.now();
   let structureFile: string | null = null;
-  const exportRequested = request.export === true;
-  const structureVersion = request.structureVersion ?? DEFAULT_MCSTRUCTURE_FORMAT_VERSION;
-  if (exportRequested) {
-    if (volume <= EXPORT_VOLUME_BUDGET) {
-      const bytes = exportMcstructure(world, bounds, { formatVersion: structureVersion });
-      structureFile = request.structurePath ?? join(artifactDir, `${definition.id}.mcstructure`);
-      await atomicWrite(structureFile, bytes);
-      files.push(structureFile);
-    } else if (request.structurePath) {
-      throw new Error(
-        `Building "${definition.id}" exceeds the single-file budget. Export without --output to write tiles.`,
-      );
-    } else if (!resolvedTiles) {
-      throw new Error(
-        `Structure volume ${volume} exceeds the ${EXPORT_VOLUME_BUDGET} budget; declare a tile plan for ${definition.id}`,
-      );
-    }
+  if (volume <= EXPORT_VOLUME_BUDGET) {
+    const bytes = exportMcstructure(world, bounds, { formatVersion: structureVersion });
+    structureFile = request.structurePath ?? join(artifactDir, `${definition.id}.mcstructure`);
+    await atomicWrite(structureFile, bytes);
+    files.push(structureFile);
+  } else if (request.structurePath) {
+    throw new Error(
+      `Building "${definition.id}" exceeds the single-file budget. Export without --output to write tiles.`,
+    );
+  } else if (!resolvedTiles) {
+    throw new Error(
+      `Structure volume ${volume} exceeds the ${EXPORT_VOLUME_BUDGET} budget; declare a tile plan for ${definition.id}`,
+    );
   }
 
   const tiles: { file: string; offset: number[]; size: number[] }[] = [];
   let exportNotice: string | null = null;
-  if (exportRequested && resolvedTiles && !request.structurePath && (!managedOutput || !structureFile)) {
+  if (resolvedTiles && !request.structurePath && (!managedOutput || !structureFile)) {
     const { region, shard } = resolvedTiles.export;
     const { origin } = resolvedTiles.placement;
     const size = region.max.map((value, axis) => value - region.min[axis]);
@@ -439,18 +429,66 @@ export async function runBuild(loaded: LoadedBuilding, request: BuildRequest = {
         `Structure volume ${volume} exceeds the single-file budget ${EXPORT_VOLUME_BUDGET}; wrote ${tiles.length} tiles. ` +
         `Importing tiles one by one with structure blocks is error-prone; use "bewright import ${definition.id}" to write the whole building into a save instead.`;
   }
-  const exportMs = performance.now() - t;
+  return { structureFile, exportNotice };
+}
 
-  // The check runs on `generated`, the same model that was just meshed and
-  // exported — `build` and `check` share one execution mechanism.
-  const check = await runModelCheck(loaded, generated, {
-    ...(request.args ? { args: request.args } : {}),
-    check: runCheck,
+async function runPipeline(loaded: LoadedBuilding, request: BuildRequest, mesh: boolean): Promise<BuildResult> {
+  const { definition } = loaded;
+  const project = request.project ?? DEFAULT_PROJECT;
+  const managedOutput = request.buildingOutput === true && request.artifactDir === undefined;
+  const artifactDir = managedOutput
+    ? await buildingOutputDir(loaded, request.export ? 'bedrock' : 'diagnostics', project)
+    : outputDir(project, request.artifactDir ?? definition.artifacts, join(project.artifacts, definition.id));
+  const cacheDir = outputDir(
+    project,
+    request.cacheDir ?? (mesh ? definition.cache : undefined),
+    join(project.cache, 'meshes', definition.id),
+  );
+  const started = Date.now();
+  const resolvedArgs = request.args ?? resolveBuildingArgs(definition.params);
+  const viewModels = modelSession(definition, resolvedArgs);
+  const generated = generateModel(definition, { args: resolvedArgs }, () => {
+    const source = viewModels.generate();
+    // Capture alternate regions before deriving connections in the full bounds.
+    if (mesh) {
+      for (const view of defaultViews(definition))
+        if (view.build === definition.build) viewModels.preview(source.world, view.region ?? definition.bounds);
+    }
+    return source;
   });
+  const { world, components, args, inspect, bounds, generateMs } = generated;
+  const check = await runModelCheck(loaded, generated, { check: request.check });
   const checkMs = check.executed ? check.ms : 0;
+  const blocked = request.export === true && checkBlocksOutput(check, request.strict);
+  const exported = request.export === true && !blocked;
+  const writeMetadata = request.writeMetadata !== false && !blocked;
+  const { scenes, builtViews, meshDiagnosticsByView, meshMs, lightMs, lightCacheMs, lightSource } =
+    mesh && !blocked
+      ? await buildViews(definition, generated, viewModels, project, cacheDir)
+      : {
+          scenes: {},
+          builtViews: [],
+          meshDiagnosticsByView: [],
+          meshMs: 0,
+          lightMs: 0,
+          lightCacheMs: 0,
+          lightSource: 'unused',
+        };
 
-  // Unified diagnostic stream: model-stage findings first, then preview mesh
-  // warnings. Mesh verdicts can never replace model verdicts (nor the reverse).
+  const structureVersion = request.structureVersion ?? DEFAULT_MCSTRUCTURE_FORMAT_VERSION;
+  const files: string[] = [];
+  if (writeMetadata) {
+    const sceneFile = join(artifactDir, 'scenes.json');
+    await atomicWrite(sceneFile, JSON.stringify(scenes, null, 2));
+    files.push(sceneFile);
+  }
+  const exportStarted = performance.now();
+  const { structureFile, exportNotice } = exported
+    ? await publishStructures(generated, definition, request, artifactDir, managedOutput, structureVersion, files)
+    : { structureFile: null, exportNotice: null };
+  const exportMs = exported ? performance.now() - exportStarted : 0;
+
+  // Model and preview diagnostics remain separately attributable in the report.
   const diagnostics: Diagnostic[] = mergeDiagnostics([
     ...check.diagnostics,
     ...meshDiagnosticsByView.flatMap((entry) => fromMeshDiagnostics(entry.diagnostics, entry.view)),
@@ -509,8 +547,8 @@ export async function runBuild(loaded: LoadedBuilding, request: BuildRequest = {
       diagnostics: check.diagnostics,
       ms: Math.round(check.ms),
     },
-    exported: exportRequested,
-    structureFormatVersion: exportRequested ? structureVersion : null,
+    exported,
+    structureFormatVersion: exported ? structureVersion : null,
     exportNotice,
     gameVerified: false,
   };
@@ -527,8 +565,8 @@ export async function runBuild(loaded: LoadedBuilding, request: BuildRequest = {
           { args, target: TARGET },
           files,
           {
-            exported: exportRequested,
-            structureFormatVersion: exportRequested ? structureVersion : null,
+            exported,
+            structureFormatVersion: exported ? structureVersion : null,
             check: check.status,
             diagnostics: countSeverities(diagnostics),
             gameVerified: false,
@@ -550,7 +588,7 @@ export async function runBuild(loaded: LoadedBuilding, request: BuildRequest = {
     views: builtViews,
     artifactDir,
     cacheDir,
-    exported: exportRequested,
+    exported,
     structureFile,
     exportNotice,
     files,

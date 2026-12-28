@@ -3,13 +3,15 @@
 先把工具编译成 `dist/`，之后用纯 `node` 运行（不依赖 `tsx`/esbuild）：
 
 ```powershell
-npm run build
+bun run build  # 或原有的 npm run build
 node dist/cli/index.js <command> [options]  # 仓库内推荐，不需要全局安装
 # 可选 npm link 后使用 bewright
 ```
 
-`bewright` 直接执行 `dist/cli/index.js`。在源码仓库使用前先执行 `npm run build`。
-`npm link` 是指向本仓库的全局符号链接，无需反复 link；修改工具 `src/` 后仍需重新 `npm run build`，常驻预览需重启。建筑 TS 在运行时加载。
+`bewright` 直接执行 `dist/cli/index.js`。在源码仓库使用前先执行 `bun run build`（或 `npm run build`）。
+`npm link` 是指向本仓库的全局符号链接，无需反复 link；修改工具 `src/` 或 `packages/*/src/` 后仍需重新构建，常驻预览需重启。建筑 TS 在运行时加载。
+
+构建会同时生成 CLI 与 `@bewright/core`、`@bewright/blocks`、`@bewright/authoring`、`@bewright/structure`、`@bewright/preview`、`@bewright/world` 的编译产物，原有 `bewright/*` 入口继续可用。见[工作区构建与打包](architecture.md#运行方式为什么先编译)。
 
 `bewright` 是安装后的命令，安装包同时提供等价的 `bw` 简写。`bewright help` / `--help` 打印命令总览，`--version` / `-v` 打印版本。源码示例使用编译入口。源码仓库自带的 `demo-arch` 支持 `height` 参数、`front` 机位及 `arch` 和 `base` 组件。
 
@@ -216,7 +218,7 @@ Invoke-RestMethod http://127.0.0.1:4100/lighting -Method Post `
 
 光照关闭时跳过光场计算；启用后首次构建计算完整光场。调亮度参数不重建网格，开关光照传播会触发重建。耗时随模型和运行环境变化；调整模型后可查看实时预览的 `/state`，其中记录光照和网格耗时。
 
-浏览器回归测试（先 `npm run build`，安装 Chrome）：
+浏览器回归测试（先 `bun run build`，安装 Chrome）：
 `$env:BLOCKWRIGHT_LIVE_BROWSER_TEST='1'; node --conditions=bewright-src --import tsx --test tests/engine/live-preview-browser.test.ts`。
 可用 `BLOCKWRIGHT_BROWSER_CHANNEL` 指定另一个已安装的 Playwright 浏览器通道。
 
@@ -230,7 +232,9 @@ node dist/cli/index.js export demo-arch  --edition java --name "拱门" --seed 7
 - `bedrock`：默认写到建筑的 `output/bedrock/`，`--output` 可直接指定单文件路径。默认执行建筑 `check()`，用 `--no-check` 跳过。`--structure-version 1|2` 选结构布局版本，默认 `1`。`2` 使用 IntArrayTag，可省略空第二层，要求 Bedrock 26.50（1.26.50）及以上。
 - `java`：默认在建筑的 `output/java-worlds/<id>/` 生成 Anvil 存档。`--output` 指定世界目录，或用 `--worlds-dir` 指定 saves 目录。用 `--folder` 可另存一个版本。
 
-导出默认只打印结果路径。`--json` 输出机器可读结果，Bedrock 的 `--report` 可保存构建元数据。
+导出默认只打印结果路径。Bedrock 建筑导出只生成、检查和编码，不构建预览网格。`export` 和 `build --export` 遇到阻断诊断时退出 1，不覆盖已有模板。`--json` 输出机器可读结果，Bedrock 的 `--report` 可保存构建元数据。
+
+库调用可用 `bewright/structure` 的 `openMcstructure(bytes)` 检查尺寸、原点、摘要、图层、实体及方块位置记录。`copyBytes()` 返回一份原样副本；普通模板可用 `toModel()` 转成局部坐标模型，保留显式空气与 VOID。含特殊记录或未知字段的模板可以检查和原样交付，不能直接转换成普通可编辑模型。重新编码仍使用目标版本方块注册表。
 
 只有 Java `export` 不执行 `check()`；Java 也没有 `--dry-run`。Java 计划请用 `import --edition java --dry-run`，验收直接在客户端加载。
 
@@ -281,9 +285,9 @@ node ./node_modules/bewright/dist/cli/index.js import ../my-arch --local
 >
 > 清单模式写入**已有 Bedrock 世界**时默认对比：`worldOverwrites` 列出目标格当前方块与模型不一致的情况（按方块名统计，`matched` 为已经一致的格数，空气不计入覆盖），`verification` 给出写入后的逐格回读，`preservation` 对比 `level.dat` 哈希与玩家记录键。写入时这两份报告来自同一次写入：覆盖统计在写入器读取待合并区块时顺手完成，校验在每批提交后回读该批区块。`--dry-run` 只做分析、不写入；`--skip-verify` 只跳过回读，覆盖统计与保留报告仍生成。对比全程不导出 `.mcstructure`，写入前世界必须处于关闭状态。
 
-### 用清单导入多个建筑
+### 用清单导入多个建筑和模板
 
-把建筑及其落点写到仓库根目录的 `tour.json`：
+把建筑、模板及其落点写到仓库根目录的 `tour.json`：
 
 ```json
 {
@@ -298,9 +302,10 @@ node ./node_modules/bewright/dist/cli/index.js import ../my-arch --local
 ```
 
 - `name` 和 `spawn` 必填，`seed` 默认是 0。新世界可以用 `--new-world`、`--spawn` 和 `--seed` 覆盖这些值。
-- `id` 是清单中唯一的放置名称，可用重复的 `--only ID` 或逗号列表 `--only a,b` 选中多项，仍按清单顺序执行；`--except a,b` 排除放置项。`building` 可填建筑 ID、相对于清单的建筑目录或 manifest 路径。`params` 可选，格式为 `{"参数名": 值}`。
-- `origin` 是旋转后放置边界的最小坐标。x/z 使用 32 位整数，一格为单位。`rotation` 为 0、90、180 或 270，俯视顺时针，默认 0。清单写入主世界，Y 范围为 -64 到 319。Bedrock 使用建筑声明的放置区域，Java 使用建筑的 `bounds`。
-- 后列建筑的已设置格覆盖前列建筑或存档里的对应格。未设置的位置保留原方块，显式空气会清除方块。加 `--skip-air` 可忽略所有显式空气。重新导入会应用当前源码写出的方块，缩小建筑后若要清理旧方块，需在源码中为旧位置明确写入空气。
+- `id` 是清单中唯一的放置名称，可用重复的 `--only ID` 或逗号列表 `--only a,b` 选中多项，仍按清单顺序执行；`--except a,b` 排除放置项。每项必须且只能指定 `building` 或 `template` 之一。`building` 可填建筑 ID、相对于清单的建筑目录或 manifest 路径。`params` 可选，格式为 `{"参数名": 值}`，仅用于 `building`；`template` 指向相对于清单所在目录的普通 `.mcstructure` 文件，不能设置 `params`。
+- `origin` 是旋转后放置边界的最小坐标，模板内嵌的 `structure_world_origin` 被忽略。x/z 使用 32 位整数，一格为单位。`rotation` 为 0、90、180 或 270，俯视顺时针，默认 0。清单写入主世界，Y 范围为 -64 到 319。Bedrock 使用建筑声明的放置区域或模板尺寸，Java 使用建筑的 `bounds` 或模板尺寸。
+- 模板必须不是含特殊数据或多层的结构：含实体、`block_position_data`、第二层方块内容或未知字段时拒绝进入可编辑布局；未选中（例如被 `--only`/`--except` 排除）的模板不会被读取。模板显式空气会清除对应格，VOID（未设置）保留原方块或下层；加 `--skip-air` 可忽略所有显式空气。Java 导入模板时经现有方块转换，无法表示的状态会报错。建筑未设置的位置保留原方块，显式空气会清除方块。重新导入会应用当前源码和模板写出的方块，缩小建筑或模板后若要清理旧方块，需在来源中为旧位置明确写入空气。
+- 叠放由 `conflict` 和每项 `priority` 决定，默认 `overwrite`。`conflict: "error"` 拒绝任何有效格重叠（包括显式空气，优先级不同也一样）；`conflict: "keep"` 和 `"overwrite"` 都先由高优先级获胜，优先级相同时分别由先列和后列的实例获胜。
 
 ```powershell
 node dist/cli/index.js import --layout tour.json --local --folder tour-test --dry-run
@@ -329,7 +334,11 @@ bewright deploy dev --only east
 bewright deploy dev
 ```
 
-只有一个已注册目标时，`deploy` 和 `diff` 可以省略目标名。`bewright target list` 列出已注册目标。`--only` 接收清单中的实例 ID，支持逗号和重复参数。只选部分实例时，未选实例沿用上次部署的内容和叠放优先级。增加、删除或重新排序实例时运行整图部署。
+只有一个已注册目标时，`deploy` 和 `diff` 可以省略目标名。`bewright target list` 列出已注册目标。`--only` 接收清单中的实例 ID，支持逗号和重复参数。只选部分实例时，未选实例沿用上次部署的内容和优先级。修改实例列表、顺序、优先级或叠放策略时需要整图规划。
+
+`import --layout`、`deploy` 和 `diff` 采用同一套叠放规则。`conflict: "error"` 会拒绝任何有效格重叠，优先级不同也一样。`conflict: "keep"` 和 `"overwrite"` 都先比优先级；同级时分别由先列和后列的实例获胜。
+
+旧版基线按保存顺序解释。若按当前优先级和叠放规则计算会改变旧基线的方块或归属，自动迁移会停止并报告位置。可用 `bewright deploy dev --accept-legacy-order --dry-run` 按历史顺序作基准预演整图迁移；预演不会更新基线。
 
 部署比较上次源码结果、本次源码结果和存档当前方块。只写源码变更的位置，已有存档独有的改动默认保留。如果同一位置的新源码与存档改动不同，默认在写入前停止。可以重新修改源码，或者用 `--on-conflict keep-world` 保留所有冲突位置、部署其余变更，或用 `--on-conflict use-source` 在冲突位置采用源码。两种选择均推进源码基线。`--dry-run` 不写地图或基线，冲突阻断返回退出码 1。
 
@@ -372,7 +381,7 @@ bewright edit region --source /path/to/source --output /path/to/new-copy --spec 
 
 ## `bewright pack --layout FILE`
 
-从地图清单生成可编辑的源码 ZIP。包内的 `layout.json` 保留位置、旋转、参数、出生点和种子，并使用相对于包根的建筑路径。`source/` 保留建筑目录、目录内的资源，以及入口递归引用的本地 ESM 模块路径。`README.md` 给出重建命令。
+从地图清单生成可编辑的源码 ZIP。包内的 `layout.json` 保留位置、旋转、参数、出生点和种子，以及 `conflict` 叠放策略，并使用相对于包根的建筑和模板路径。`source/` 保留建筑目录、目录内的资源、入口递归引用的本地 ESM 模块路径，以及清单引用的模板文件。模板必须位于 `--root` 指定的包根内，按原字节逐字节复制，`template` 路径改写为相对包根的新位置。`README.md` 给出重建命令。
 
 ```powershell
 node dist/cli/index.js pack --layout tour.json
@@ -382,10 +391,10 @@ node dist/cli/index.js pack --layout tour.json --output artifacts/tour.zip --inc
 | 选项 | 说明 |
 |---|---|
 | `--output FILE` | ZIP 路径，默认 `artifacts/<清单名>-source.zip`；配置了 `outputRoot` 时为 `<outputRoot>/packages/<清单名>-source.zip`。清单名为 `layout.json` 时取所在目录名 |
-| `--root DIR` | 包中源码路径的基准目录，默认当前工作区。建筑和本地引用须位于这个目录内 |
+| `--root DIR` | 包中源码路径的基准目录，默认当前工作区。建筑、模板和本地引用须位于这个目录内 |
 | `--include PATH` | 额外文件或目录，可重复。用于代码运行时读取的外部资源、计算得到的模块路径等 |
 | `--content DIR` | 额外的建筑发现根，可重复 |
-| `--json` | 打印路径、实例数、建筑数、包体积和识别到的外部模块引用 |
+| `--json` | 打印路径、实例数、建筑数、模板数、包体积和识别到的外部模块引用 |
 
 建筑的 `output/`、`node_modules/`、本机配置和环境文件不会进入 ZIP。包会保留 Node 的模块类型。如果源码依赖自定义包导入别名或额外的 npm 依赖，可以用 `--include` 补充所需的包配置和文件，接收方在构建前安装所需依赖。
 
@@ -422,7 +431,7 @@ Java 的 `mapped` 仅表示转换器接受该状态，不表示客户端兼容�
 ## `bewright registry generate|verify`
 
 ```powershell
-node dist/cli/index.js registry generate           # 从 minecraft-data 重建 src/blocks/generated/bedrock-registry.json
+node dist/cli/index.js registry generate           # 从 minecraft-data 重建 packages/blocks/src/generated/bedrock-registry.json
 node dist/cli/index.js registry verify             # 导出 gallery + 全部默认状态（v1/v2 各一份）并独立回读
 ```
 

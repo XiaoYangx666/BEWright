@@ -168,7 +168,7 @@ test('the framework ships no material palettes of its own', async () => {
   // 边界：这两个工具是机制，不含任何方块名或默认材料。
   // 一旦有人往 fields.ts 里塞内置色板，这条会失败。
   const { readFileSync } = await import('node:fs');
-  const source = readFileSync(new URL('../../src/authoring/terrain/fields.ts', import.meta.url), 'utf8');
+  const source = readFileSync(new URL('../../packages/authoring/src/terrain/fields.ts', import.meta.url), 'utf8');
   const body = source.slice(source.indexOf('export function weightedPick'));
   const palette = body.slice(0, body.indexOf('/** Slope of a height field'));
   for (const block of ['stone', 'dirt', 'grass_block', 'andesite', 'tuff', 'deepslate', 'sand'])

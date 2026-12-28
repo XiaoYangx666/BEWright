@@ -2,7 +2,8 @@ import { parseArgs } from 'node:util';
 import { findBuilding } from '../../content/discover.js';
 import { loadBuilding } from '../../content/load.js';
 import { runBuild } from '../../content/pipeline.js';
-import { parseMcstructureFormatVersion } from '../../targets/bedrock/mcstructure.js';
+import { checkBlocksOutput } from '../../content/check.js';
+import { parseMcstructureFormatVersion } from '../../structure/mcstructure.js';
 import { formatDiagnostics } from '../../authoring/diagnostic-core.js';
 import { buildingArgs, CONTENT_OPTION, PARAM_OPTION, contentOptions } from '../args.js';
 import { EXIT, UsageError } from './check.js';
@@ -67,20 +68,16 @@ export async function buildCommand(argv: string[]): Promise<number> {
     export: Boolean(values.export),
     structureVersion: parseMcstructureFormatVersion(values['structure-version']),
     check: !values['no-check'],
+    strict: values.strict,
   });
 
-  const counts = result.check.counts;
-  const failed =
-    counts.error > 0 ||
-    counts.unknown > 0 ||
-    (Boolean(values.strict) && counts.warning > 0) ||
-    (result.check.executed && result.check.status === 'failed');
+  const failed = checkBlocksOutput(result.check, values.strict);
 
   if (values.json) {
     console.log(JSON.stringify(result.report, null, 2));
   } else {
     console.log(`${result.definition.id}：${result.inspect.occupied} 格，检查 ${result.check.status}`);
-    if (result.exported || values.report) console.log(result.artifactDir);
+    if (result.exported || (values.report && result.files.length > 0)) console.log(result.artifactDir);
     if (result.exportNotice) console.error(`warning: ${result.exportNotice}`);
     if (result.check.message) console.error(`检查失败：${result.check.message}`);
     for (const line of formatDiagnostics(

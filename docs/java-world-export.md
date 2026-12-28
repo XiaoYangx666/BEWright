@@ -19,11 +19,7 @@ BEWright 可以把内存中的 `Structure` 导出为一个新的 Minecraft Java 
 
 ## 使用
 
-先构建 Rust sidecar：
-
-```powershell
-node dist/cli/index.js sidecar build
-```
+Java 新世界导出由 `@bewright/world/java` 的纯 TypeScript 实现完成，直接使用 Node 的 zlib 写 Anvil 区域文件，不需要 Cargo、sidecar 或额外二进制。
 
 命令行导出（推荐）：
 
@@ -70,8 +66,8 @@ console.log(result);
 - **墙的 `up` 规则（当前实现）**：恰好有 2 个方向连接时写 `up:false`，其余数量写 `up:true`，覆盖场景的 `wall_post_bit`。当前未区分直段与转角的两向连接，与 Bedrock 的“仅直段降低柱头”规则不同；转角表现需另行在目标客户端验收。
 - 第一阶段不导出实体、方块实体、生物群系细节、光照或高度图；Java 会在首次加载时补算派生数据。
 - 世界目录与 NBT/Anvil 格式有自动化核验手段，但不等于客户端加载通过。每次交付按实际世界路径、客户端版本和截图记录结果；已有场景的历史成功不能替代新增或改动后的验收。
-- **默认不回读**：导出后直接进游戏验收。需要脚本化核验（`level.dat`、`data/minecraft/world_gen_settings.dat`、Anvil 区块坐标与区段数）时，直接调用 `cache/sidecar/` 下的 sidecar（`blockwright-java-export` / `blockwright-world-diagnose`）；工具不再提供这一层的 CLI 入口。
+- **默认不回读**：导出后直接进游戏验收。需要脚本化核验（`level.dat`、`data/minecraft/world_gen_settings.dat`、Anvil 区块坐标与区段数）时，可以按 `tests/engine/java-world.integration.test.ts` 的方法用独立 NBT 读取器检查生成目录；`@bewright/structure/nbt` 也可直接解码本工具写出的 big-endian NBT。
 
 ## 依赖许可证
 
-Rust 写入器使用 `anvil-nbt` 0.2.0。该 crate 使用 GPL-3.0-or-later；如果分发链接后的 `blockwright-java-export` 二进制，需要遵守相应 GPL 要求。
+当前 TypeScript 写入器只使用 Node 内置 `zlib` 和仓库自己的 NBT 编码适配，不再链接 Rust `anvil-nbt`。`tools/blockwright-world/` 中旧的 `blockwright-java-export` 二进制仅作为迁移对照保留（其 crate 使用 GPL-3.0-or-later），Java 导出流程不会调用它，并会在最后阶段移除。

@@ -2,6 +2,8 @@ import assert from 'node:assert/strict';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import test from 'node:test';
+import { Structure, block } from '@bewright/core';
+import { exportMcstructure } from '@bewright/structure';
 import { strFromU8, unzipSync } from 'fflate';
 import { registerContentResolution } from '../../src/cli/resolve-hooks.js';
 import { packSourceLayout } from '../../src/content/source-bundle.js';
@@ -25,9 +27,11 @@ test('a source bundle preserves layout instances, pulls in shared modules, and r
       name: 'Tour',
       spawn: [4, 7, 8],
       seed: 17,
+      conflict: 'keep',
       placements: [
         { id: 'north', building: 'sample', origin: [0, 7, 1], params: { gold: false } },
         { id: 'south', building: '../buildings/sample', origin: [2, 7, 1], rotation: 90, params: { gold: true } },
+        { id: 'gate', template: '../templates/gate.mcstructure', origin: [8, 7, 1] },
       ],
     }),
     'buildings/sample/blockwright.building.json': JSON.stringify({
@@ -62,6 +66,13 @@ test('a source bundle preserves layout instances, pulls in shared modules, and r
     await mkdir(dirname(path), { recursive: true });
     await writeFile(path, value);
   }
+  const template = new Structure();
+  template.set(0, 0, 0, block('stone_bricks'));
+  template.set(1, 0, 0, block('oak_planks'));
+  const templateBytes = exportMcstructure(template, { min: [0, 0, 0], max: [2, 1, 1] });
+  const templatePath = join(project, 'templates', 'gate.mcstructure');
+  await mkdir(dirname(templatePath), { recursive: true });
+  await writeFile(templatePath, templateBytes);
   const layout = await readWorldLayout(file);
   const content = { roots: [buildingRoot] };
   const report = await packSourceLayout(layout, {
@@ -71,7 +82,7 @@ test('a source bundle preserves layout instances, pulls in shared modules, and r
     content,
   });
   assert.equal(report.buildings, 1);
-  assert.equal(report.placements, 2);
+  assert.equal(report.placements, 3);
   assert.deepEqual(report.externalImports, []);
 
   const entries = unzipSync(await readFile(output));
@@ -84,9 +95,17 @@ test('a source bundle preserves layout instances, pulls in shared modules, and r
     'source/shared/colors.ts',
     'source/shared/data/extra.json',
     'source/shared/theme.ts',
+    'source/templates/gate.mcstructure',
   ]);
   assert.equal(strFromU8(entries['source/buildings/sample/building.ts']!), fixture['buildings/sample/building.ts']);
   assert.deepEqual(JSON.parse(strFromU8(entries['source/package.json']!)), { type: 'module' });
+  assert.deepEqual(Buffer.from(entries['source/templates/gate.mcstructure']!), templateBytes);
+  const packedLayout = JSON.parse(strFromU8(entries['layout.json']!));
+  assert.equal(packedLayout.conflict, 'keep');
+  const packedGate = packedLayout.placements.find(({ id }: { id: string }) => id === 'gate');
+  assert.ok(packedGate);
+  assert.equal(packedGate.building, undefined);
+  assert.match(packedGate.template, /^(?:\.\/)?source\/templates\/gate\.mcstructure$/);
 
   const extracted = join(root, 'extracted');
   for (const [name, bytes] of Object.entries(entries)) {
@@ -97,14 +116,82 @@ test('a source bundle preserves layout instances, pulls in shared modules, and r
   const unpacked = await readWorldLayout(join(extracted, 'layout.json'));
   assert.deepEqual(unpacked.spawn, layout.spawn);
   assert.equal(unpacked.seed, layout.seed);
-  assert.deepEqual(
-    unpacked.placements.map(({ building, ...instance }) => instance),
-    layout.placements.map(({ building, ...instance }) => instance),
-  );
+  assert.equal(unpacked.conflict, 'keep');
+  const instances = (placements: readonly object[]) =>
+    placements.map((placement) => {
+      const {
+        building: _building,
+        template: _template,
+        ...instance
+      } = placement as {
+        building?: string;
+        template?: string;
+      } & Record<string, unknown>;
+      return instance;
+    });
+  assert.deepEqual(instances(unpacked.placements), instances(layout.placements));
+  const unpackedGate = unpacked.placements.find(({ id }) => id === 'gate') as
+    ((typeof unpacked.placements)[number] & { template?: string }) | undefined;
+  assert.equal(unpackedGate?.template, packedGate.template);
   registerContentResolution();
+  const original = await composeWorldLayout(layout, { edition: 'bedrock', content, only: [], skipAir: false });
   const model = await composeWorldLayout(unpacked, { edition: 'bedrock', content: {}, only: [], skipAir: false });
-  assert.equal(model.world.get(0, 7, 1)?.name, 'minecraft:stone');
-  assert.equal(model.world.get(2, 7, 1)?.name, 'minecraft:gold_block');
+  assert.deepEqual(model.bounds, original.bounds);
+  for (const composed of [original, model]) {
+    assert.equal(composed.conflict, 'keep');
+    assert.equal(composed.world.get(0, 7, 1)?.name, 'minecraft:stone');
+    assert.equal(composed.world.get(2, 7, 1)?.name, 'minecraft:gold_block');
+    assert.equal(composed.world.get(8, 7, 1)?.name, 'minecraft:stone_bricks');
+    assert.equal(composed.world.get(9, 7, 1)?.name, 'minecraft:oak_planks');
+    assert.ok(composed.placements.some(({ id }) => id === 'gate'));
+  }
+
+  for (const conflict of ['keep', 'error'] as const) {
+    const policyFile = join(project, 'maps', `overlap-${conflict}.json`);
+    await writeFile(
+      policyFile,
+      JSON.stringify({
+        name: `Overlap ${conflict}`,
+        spawn: [0, 7, 1],
+        seed: 17,
+        conflict,
+        placements: [
+          { id: 'base', building: 'sample', origin: [0, 7, 1] },
+          { id: 'gate', template: '../templates/gate.mcstructure', origin: [0, 7, 1] },
+        ],
+      }),
+    );
+    const policyLayout = await readWorldLayout(policyFile);
+    const policyOutput = join(root, `overlap-${conflict}.zip`);
+    await packSourceLayout(policyLayout, { root: project, output: policyOutput, include: [], content });
+    const policyEntries = unzipSync(await readFile(policyOutput));
+    assert.equal(JSON.parse(strFromU8(policyEntries['layout.json']!)).conflict, conflict);
+    assert.deepEqual(Buffer.from(policyEntries['source/templates/gate.mcstructure']!), templateBytes);
+    const policyExtracted = join(root, `overlap-${conflict}`);
+    for (const [name, bytes] of Object.entries(policyEntries)) {
+      const path = join(policyExtracted, name);
+      await mkdir(dirname(path), { recursive: true });
+      await writeFile(path, bytes);
+    }
+    const unpackedPolicy = await readWorldLayout(join(policyExtracted, 'layout.json'));
+    assert.equal(unpackedPolicy.conflict, conflict);
+    if (conflict === 'error') {
+      await assert.rejects(
+        composeWorldLayout(unpackedPolicy, { edition: 'bedrock', content: {}, only: [], skipAir: false }),
+        /conflict|overlap/i,
+      );
+    } else {
+      const kept = await composeWorldLayout(unpackedPolicy, {
+        edition: 'bedrock',
+        content: {},
+        only: [],
+        skipAir: false,
+      });
+      assert.equal(kept.conflict, 'keep');
+      assert.equal(kept.world.get(0, 7, 1)?.name, 'minecraft:stone');
+      assert.equal(kept.world.get(1, 7, 1)?.name, 'minecraft:oak_planks');
+    }
+  }
 
   await writeFile(join(project, 'shared/theme.ts'), "export { color } from './missing.js';");
   const failed = join(root, 'failed.zip');

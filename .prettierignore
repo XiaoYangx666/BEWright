@@ -1,5 +1,5 @@
 # Generated data: hand-packed format, must not be reformatted.
-src/blocks/generated/
+packages/blocks/src/generated/
 
 # Build and runtime output
 dist/

@@ -1,0 +1,29 @@
+{
+  "name": "@bewright/authoring",
+  "version": "0.0.1",
+  "description": "BEWright building definitions and construction, terrain, water and diagnostic helpers",
+  "type": "module",
+  "files": [
+    "dist/"
+  ],
+  "exports": {
+    ".": {
+      "bewright-src": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    },
+    "./*": {
+      "bewright-src": "./src/*.ts",
+      "types": "./dist/*.d.ts",
+      "import": "./dist/*.js"
+    }
+  },
+  "dependencies": {
+    "@bewright/blocks": "workspace:*",
+    "@bewright/core": "workspace:*",
+    "simplex-noise": "4.0.3"
+  },
+  "engines": {
+    "node": ">=23.6"
+  }
+}
