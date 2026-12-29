@@ -20,3 +20,5 @@ const plan = compilePlacementPlan(world, { min: [0, 0, 0], max: [2, 1, 2] });
 - `region` 必须是非空整数半开范围，规则与 `Structure.fill()` 一致。与 `.mcstructure` 导出一样，单次计划体积上限为 2,000,000 格；超出时抛出错误，调用方应把区域拆成多个分片分别编译。计划只读，不修改 `world`。
 
 `region` 的世界坐标由调用方结合 `region.min` 与游戏内落点换算；计划本身不包含原点、维度或实体数据。
+
+在线传输的版本化 `BuildPlan` 直接复用本放置计划作为每个批次的数据载荷（额外带任务 ID、批次区域、摘要与验证/策略元数据），见 [BuildPlan 与在线施工计划](build-plan.md)。

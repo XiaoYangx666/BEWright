@@ -233,8 +233,10 @@ test('workspace bedrock package keeps @minecraft/server external as a peer', asy
 
   const indexSource = await readFile(new URL('../../packages/bedrock/src/index.ts', import.meta.url), 'utf8');
   assert.match(indexSource, /export function startBuild/);
+  assert.match(indexSource, /export function startPlacement/);
   assert.doesNotMatch(indexSource, /export (?:type )?\{[^}]*\bBuildHost\b/);
   assert.doesNotMatch(indexSource, /export (?:async )?function createBuild/);
+  assert.doesNotMatch(indexSource, /export (?:async )?function createPlacementBuild/);
 });
 
 test('workspace Java world and legacy entries share conversion and export functions', () => {

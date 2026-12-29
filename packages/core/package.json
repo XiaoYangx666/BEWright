@@ -31,6 +31,16 @@
       "bewright-src": "./src/placement-plan.ts",
       "types": "./dist/placement-plan.d.ts",
       "import": "./dist/placement-plan.js"
+    },
+    "./build-plan": {
+      "bewright-src": "./src/build-plan.ts",
+      "types": "./dist/build-plan.d.ts",
+      "import": "./dist/build-plan.js"
+    },
+    "./block-policy": {
+      "bewright-src": "./src/block-policy.ts",
+      "types": "./dist/block-policy.d.ts",
+      "import": "./dist/block-policy.js"
     }
   },
   "engines": {

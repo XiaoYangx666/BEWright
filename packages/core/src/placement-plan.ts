@@ -1,3 +1,4 @@
+import { mergeGridCuboids } from './cuboid-merge.js';
 import { assertBox, type Box, type State, type Structure } from './structure.js';
 
 /** One block state in a placement plan palette, matching the JSON contract. */
@@ -64,7 +65,7 @@ export function compilePlacementPlan(world: Structure, region: Box): PlacementPl
   for (let index = 0; index < palette.length; index++) localIds[palette[index]!.id] = index;
 
   const grid = new Int32Array(volume).fill(-1);
-  const [sx, sy, sz] = size;
+  const [, sy, sz] = size;
   const offsetX = region.min[0],
     offsetY = region.min[1],
     offsetZ = region.min[2];
@@ -77,51 +78,15 @@ export function compilePlacementPlan(world: Structure, region: Box): PlacementPl
     region,
   );
 
-  const visited = new Uint8Array(volume);
-  const fills: PlacementPlan['fills'] = [];
-  const cellIndex = (x: number, y: number, z: number) => (x * sy + y) * sz + z;
-
-  for (let x = 0; x < sx; x++) {
-    for (let y = 0; y < sy; y++) {
-      for (let z = 0; z < sz; z++) {
-        const start = cellIndex(x, y, z);
-        const state = grid[start]!;
-        if (state < 0 || visited[start]) continue;
-
-        let x1 = x + 1;
-        while (x1 < sx) {
-          const index = cellIndex(x1, y, z);
-          if (visited[index] || grid[index] !== state) break;
-          x1++;
-        }
-
-        let y1 = y + 1;
-        extendY: while (y1 < sy) {
-          for (let ix = x; ix < x1; ix++) {
-            const index = cellIndex(ix, y1, z);
-            if (visited[index] || grid[index] !== state) break extendY;
-          }
-          y1++;
-        }
-
-        let z1 = z + 1;
-        extendZ: while (z1 < sz) {
-          for (let ix = x; ix < x1; ix++) {
-            for (let iy = y; iy < y1; iy++) {
-              const index = cellIndex(ix, iy, z1);
-              if (visited[index] || grid[index] !== state) break extendZ;
-            }
-          }
-          z1++;
-        }
-
-        for (let ix = x; ix < x1; ix++)
-          for (let iy = y; iy < y1; iy++)
-            for (let iz = z; iz < z1; iz++) visited[cellIndex(ix, iy, iz)] = 1;
-        fills.push([x, y, z, x1, y1, z1, state]);
-      }
-    }
-  }
+  const fills: PlacementPlan['fills'] = mergeGridCuboids(size, grid).map(({ min, max, value }) => [
+    min[0],
+    min[1],
+    min[2],
+    max[0],
+    max[1],
+    max[2],
+    value,
+  ]);
 
   return {
     version: 1,
