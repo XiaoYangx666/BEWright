@@ -25,6 +25,7 @@ const COMMANDS: Record<string, CommandSpec> = {
   check: { load: () => import('./commands/check.js'), run: 'checkCommand', help: 'CHECK_HELP' },
   build: { load: () => import('./commands/build.js'), run: 'buildCommand', help: 'BUILD_HELP' },
   preview: { load: () => import('./commands/preview.js'), run: 'previewCommand', help: 'PREVIEW_HELP' },
+  connect: { load: () => import('./commands/connect.js'), run: 'connectCommand', help: 'CONNECT_HELP' },
   export: { load: () => import('./commands/export.js'), run: 'exportCommand', help: 'EXPORT_HELP' },
   import: { load: () => import('./commands/import.js'), run: 'importCommand', help: 'IMPORT_HELP' },
   target: { load: () => import('./commands/deployment.js'), run: 'targetCommand', help: 'TARGET_HELP' },
@@ -46,6 +47,7 @@ Usage: bewright <command> [options]
   check     generate and check one building (no meshing, no export, no world)
   build     generate, mesh and check one building (--export for structure files)
   preview   render a headless PNG of a building or component
+  connect   start local /mc/ bridge for a Bedrock addon (BEWRIGHT_TOKEN required)
   export    export to Bedrock .mcstructure or a Java Anvil world
   import    place a building or layout into a Bedrock world (or export Java)
   target    register a reusable Bedrock layout and save

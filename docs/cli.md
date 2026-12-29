@@ -141,6 +141,7 @@ bun dist/cli/index.js preview demo-arch --param height=6 --name tall-arch
 | `--day N` | 天空光白天系数，默认 1（0=夜晚，1=正午；范围 0–1） |
 | `--agent` | 常驻 agent 模式：等同 `--watch`，但页面无人用面板，且服务端机位与截图可脚本化 |
 | `--watch` | 常驻交互预览；打印本机 URL，监听源码并局部更新网格 |
+| `--connect` | 在预览的同一 HTTP 端口挂载 `/mc/` 连接桥（需要 `--watch` 或 `--agent`） |
 | `--port N` | 常驻预览端口；默认 0 自动选择空闲端口 |
 | `--watch-path <目录>` | 额外监听共享源码目录，可重复；需要 `--watch` |
 | `--json` | 输出机器可读的渲染结果或指标 |
@@ -224,6 +225,38 @@ Invoke-RestMethod http://127.0.0.1:4100/lighting -Method Post `
 - 静态 PNG 用 `--light --ambient/--exposure/--curve/--day` 定格参数（不带 `--light` 即关闭）。
 
 光照关闭时跳过光场计算；启用后首次构建计算完整光场。调亮度参数不重建网格，开关光照传播会触发重建。耗时随模型和运行环境变化；调整模型后可查看实时预览的 `/state`，其中记录光照和网格耗时。
+
+## `bewright connect [--port N]`
+
+启动本地 `/mc/` HTTP 与 WebSocket 连接桥，供基岩版 Addon 把游戏内能力暴露给本机脚本。只绑定 `127.0.0.1`，默认端口 `4100`；独立启动不加载预览器、网格器或 Three.js。
+
+```sh
+BEWRIGHT_TOKEN='<至少32字符的随机字符串>' bun dist/cli/index.js connect --port 4100
+# 或复用预览服务同一端口：
+BEWRIGHT_TOKEN='...' bun dist/cli/index.js preview demo-arch --watch --connect --port 4100
+BEWRIGHT_TOKEN='...' bun dist/cli/index.js preview demo-arch --agent --connect --port 4100
+```
+
+- 必须设置环境变量 `BEWRIGHT_TOKEN`（至少 32 字符）；所有 `/mc/*` HTTP 请求和 `/mc/ws` WebSocket upgrade 都要带 `Authorization: Bearer <token>`。拒绝缺/错认证（401 `UNAUTHORIZED`）、跨源请求（403 `FORBIDDEN`）和同一时刻的重复 BDS 连接（409 `CONFLICT`）；服务不记录令牌。
+- `preview --watch/--agent --connect` 复用同一 `node:http` server 和 `--port`；原有 `/state`、`/lighting`、`/camera`、`/screenshot` 等预览接口保持不变。未传 `--connect` 时不注册 `/mc/` 或 upgrade 处理，不加载连接桥。 `--connect` 仅用于可信本地建筑：预览仍会执行建筑源码，连接桥只负责鉴权与本机回环传输，不是沙箱或不可信代码隔离层。
+- 任务只转发给当前 BDS 连接，不保存、不自动重放；断线会清理在途请求并以 `UNLOADED` 拒绝。WebSocket 帧上限 1 MiB，拒绝二进制帧（关闭 1003）；握手与 RPC 有超时，在途请求数有限（默认 8，超出返回 `BUSY`）。HTTP 请求体上限 128 KiB。
+
+### 协议与接口
+
+1. Addon 主动连接 `ws://127.0.0.1:<port>/mc/ws`（带 Bearer token），发送 `{type:'hello',version:1,session:string}`；服务端回复 `{type:'ready',version:1}`。
+2. 服务端向 BDS 发送请求 `{type:'request',id:string,method,params}`（`id` 为独立关联 ID），BDS 返回 `{type:'response',id,ok:true,result}` 或 `{type:'response',id,ok:false,error:{code:string,message:string}}`。
+3. HTTP 成功直接返回 `result` JSON（200）；失败返回 `{error:{code,message}}`（`INVALID` 400、`UNAUTHORIZED` 401、`FORBIDDEN` 403、`NOT_FOUND` 404、`CONFLICT` 409、请求体过大 `INVALID` 413、`BUSY`/`UNLOADED` 503、`TIMEOUT` 504）。请求/响应参数校验失败不会转发给 BDS。
+
+| HTTP 接口 | 转发 method | params | 请求体 |
+|---|---|---|---|
+| `GET /mc/status` | 本地应答 | — | 无；返回 `{connected:boolean,session:string\|null}` |
+| `GET /mc/players` | `players` | `{}` | 无 |
+| `POST /mc/inspect` | `inspect` | 请求体 JSON | `{dimension:'overworld',min:[x,y,z],max:[x,y,z]}` |
+| `POST /mc/build` | `build` | 请求体 JSON | `{id:string,program:string,origin:{x,y,z},dimension:'overworld',params?:Record<string,number>}` |
+| `GET /mc/jobs/:id` | `job` | `{id}` | 无 |
+| `DELETE /mc/jobs/:id` | `cancel` | `{id}` | 无 |
+
+`/mc/*` 之外不接管任何预览路径；连接桥本身不连接 `server-net`，网络访问只存在于本机回环端口。
 
 ## `bewright export <building> --edition bedrock|java`
 

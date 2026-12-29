@@ -60,6 +60,7 @@ the building's output/previews/ directory.
   --agent                 persistent agent-mode preview: no on-page panel,
                           scriptable /camera and /screenshot endpoints
   --watch                 persistent interactive preview with incremental updates
+  --connect               also expose the /mc/ connect bridge on --port (requires --watch/--agent)
   --port N                live server port (default 0: choose an available port)
   --watch-path <path>      additionally watch a shared dependency directory (repeatable)
   --json                  print the render metrics`;
@@ -118,6 +119,7 @@ export async function previewCommand(argv: string[], capture?: (snapshot: Previe
       out: { type: 'string' },
       report: { type: 'boolean' },
       watch: { type: 'boolean' },
+      connect: { type: 'boolean' },
       port: { type: 'string' },
       'watch-path': { type: 'string', multiple: true },
     },
@@ -178,6 +180,7 @@ export async function previewCommand(argv: string[], capture?: (snapshot: Previe
 
   // --agent implies the persistent server: it is the watch flow, stripped for scripts.
   const watch = values.watch || values.agent;
+  if (values.connect && !watch) throw new Error('--connect requires --watch or --agent');
   if (watch && values.ssaa !== undefined)
     throw new Error('--ssaa requires a static preview');
   if (watch && cli.textures) throw new Error('--vanilla-data and --resource-pack require a static preview');
@@ -209,6 +212,7 @@ export async function previewCommand(argv: string[], capture?: (snapshot: Previe
       background: values.background,
       lighting: { ambient, exposure, curve, day },
       agent: values.agent === true,
+      connect: values.connect === true,
     });
     return;
   }

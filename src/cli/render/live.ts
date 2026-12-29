@@ -9,6 +9,7 @@ import { IncrementalPreview, type PreviewSnapshot } from '../../preview/incremen
 import { livePage } from './live-page.js';
 import { unpackMeshData } from '../../mesh/cache.js';
 import type { SnapshotRequest } from './prepare.js';
+import type { ConnectController, ConnectOptions } from '../../connect/index.js';
 
 /** Compiled builds use the sibling dist worker; tsx source mode needs the TS file. */
 const workerPath = (() => {
@@ -32,6 +33,8 @@ export async function startLivePreview(options: {
   background?: string;
   lighting?: LiveLighting;
   agent?: boolean;
+  connect?: boolean;
+  connectOptions?: ConnectOptions;
 }) {
   const roots = [...new Set([options.root, ...options.watchPaths].map((path) => resolve(path)))];
   for (const root of roots)
@@ -71,9 +74,12 @@ export async function startLivePreview(options: {
     ['/three/three.core.js', new URL('./three.core.js', threeModule)],
     ['/three/OrbitControls.js', new URL(import.meta.resolve('three/addons/controls/OrbitControls.js'))],
   ]);
+  let connect: ConnectController | undefined;
+  let detachConnect: (() => void) | undefined;
   const server = createServer(async (request, response) => {
     try {
       const url = new URL(request.url ?? '/', 'http://localhost');
+      if (connect && (await connect.handleRequest(request, response, url))) return;
       response.setHeader('Cache-Control', 'no-store');
       // Scriptable lighting control: agents tune the preview without any rebuild.
       if (url.pathname === '/lighting') {
@@ -313,7 +319,10 @@ export async function startLivePreview(options: {
     try {
       const snapshot = await new Promise<PreviewSnapshot>((accept, reject) => {
         // A fresh process reloads the entire ESM dependency graph, including helper modules.
+        const workerEnv = { ...process.env };
+        delete workerEnv.BEWRIGHT_TOKEN;
         const worker = fork(workerPath, [], {
+          env: workerEnv,
           serialization: 'advanced',
           stdio: ['ignore', 'inherit', 'inherit', 'ipc'],
         });
@@ -368,6 +377,10 @@ export async function startLivePreview(options: {
   };
   const close = () => {
     closed = true;
+    connect?.close();
+    detachConnect?.();
+    detachConnect = undefined;
+    connect = undefined;
     if (debounce) clearTimeout(debounce);
     child?.kill();
     watchers.forEach((watcher) => watcher.close());
@@ -378,6 +391,11 @@ export async function startLivePreview(options: {
     process.off('SIGTERM', close);
   };
   try {
+    if (options.connect) {
+      const { createConnectController } = await import('../../connect/index.js');
+      connect = createConnectController(options.connectOptions);
+      detachConnect = connect.attach(server);
+    }
     for (const root of roots) {
       const watcher = watch(root, { recursive: true }, (_event, filename) => {
         if (!filename || /\.(?:[cm]?[jt]sx?|json)$/.test(String(filename))) schedule();
@@ -400,7 +418,7 @@ export async function startLivePreview(options: {
       `Live preview: http://127.0.0.1:${typeof address === 'object' && address ? address.port : options.port}/${options.agent ? ' (agent mode)' : ''}`,
     );
     void rebuild();
-    return { close, server };
+    return { close, server, connect };
   } catch (cause) {
     close();
     throw cause;
