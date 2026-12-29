@@ -1,0 +1,232 @@
+# 官方薄 Addon（BDS）与协议
+
+本文说明 `apps/addon/` 下的官方薄行为包：把一个可独立激活的 BDS 行为包作为 `@bewright/runtime` 与 `@bewright/bedrock` 的示例消费者，通过 `@minecraft/server-net` 接收外部控制器请求，并在游戏内调用公开的 `parseProgram` + `startBuild`。配置字段与目录约定见 [apps/addon/README.md](../apps/addon/README.md)。
+
+当前实现已通过本地单测、Bun 构建，以及隔离 BDS `1.26.70.3` 中正式 Addon 六接口验收；**尚未发布，尚未完成客户端实测**。不要把本地 mock 结果当作客户端验收。
+
+## 产物与构建
+
+```sh
+bun apps/addon/build.ts --out <新目录>
+```
+
+- 要求 `<新目录>` 不存在或为空，避免覆盖已有内容。
+- 直接生成 `manifest.json` 与 `scripts/main.js`，可作为 BDS 行为包激活。
+- 只外置游戏提供的三个模块：`@minecraft/server`（`2.10.0`）、`@minecraft/server-net`（`1.0.0-beta`）、`@minecraft/server-admin`（`1.0.0-beta`，BDS 模块版本，不是 npm 旧构建号）；`@bewright/runtime`、`@bewright/bedrock` 及其可移植依赖打入脚本。构建脚本会检查依赖图：禁止 Node/Bun 内置模块、`require()`、未知 external 或绝对工作区路径。
+- Addon 源码不包含任何令牌、配置值或示例程序；`scripts/main.js` 中的 `bewrightUrl` / `bewrightBounds` / `bewrightToken` 只是读取配置时使用的键名。
+
+固定标识：
+
+| 项 | 值 |
+|---|---|
+| Header UUID | `2f6b1b9e-3a0f-4d2f-9c7e-8b5a4c3d2e10` |
+| Script module UUID | `9d3c7e4a-5b1f-4c8a-a2d6-1e0f9b8c7d20` |
+| 配置目录 | `config/9d3c7e4a-5b1f-4c8a-a2d6-1e0f9b8c7d20/` |
+| Engine 最低版本 | `1.26.50` |
+
+## BDS 配置与安全边界
+
+BDS 的 `config/<moduleUUID>/variables.json` 提供：
+
+```json
+{
+  "bewrightUrl": "ws://127.0.0.1:4100/mc/ws",
+  "bewrightBounds": "{\"min\":[-64,0,-64],\"max\":[64,100,64]}"
+}
+```
+
+`config/<moduleUUID>/secrets.json` 提供：
+
+```json
+{
+  "bewrightToken": "Bearer <token>"
+}
+```
+
+- `bewrightUrl` 路径必须恰为 `/mc/ws`。明文 `ws://` 只允许主机 `127.0.0.1` 或 `localhost`（可带端口）；`wss://` 可连接远端主机。不能包含 userinfo、查询串或片段，防止令牌被发往意外地址。
+- `bewrightBounds` 必须是 JSON 字符串，解析后为半开 `Box`：`min <= x < max`，三个轴都必须是安全整数且 `min < max`。`inspect` 与 `build` 只允许在该范围内读写 overworld。
+- `bewrightToken` 的值是完整 `Bearer <token>`，通过 `@minecraft/server-admin` 的 `secrets.get('bewrightToken')` 得到不可读的 `SecretString` 占位值，直接作为 `new HttpHeader('Authorization', token)` 的值传给 `websocket.connect`。Addon 不拼接、不打印、不序列化令牌；连接/握手失败日志只记录错误名称/类型，不回显原生握手错误 message，避免 SecretString 的值被带出。
+- 配置缺失或无效时，Addon 记录不含凭据的原因并拒绝连接：不会调用 `websocket.connect`，也不会安排重连定时器。配置只在世界加载后读取一次，修改后需要重载世界。
+- **模块级权限**：只需创建 `config/9d3c7e4a-5b1f-4c8a-a2d6-1e0f9b8c7d20/permissions.json`，按本脚本模块 UUID 授权：
+
+  ```json
+  {
+    "allowed_modules": [
+      "@minecraft/server",
+      "@minecraft/server-net",
+      "@minecraft/server-admin"
+    ]
+  }
+  ```
+
+  不要为其他包打开网络，也不要覆盖已有的 `config/default/permissions.json`。示例测试世界的 `config/default/permissions.json` 保持仅允许 `@minecraft/server`：
+
+  ```json
+  {
+    "allowed_modules": ["@minecraft/server"]
+  }
+  ```
+
+- **启用 Beta APIs**：`@minecraft/server-net`、`@minecraft/server-admin` 是 beta 模块。创建世界时开启 Beta APIs；已有 BDS 世界需在 `level.dat` 的 `experiments` compound 中设置 `gametest: byte(1)`（保留其他字段），重启 BDS 后模块生效。
+
+## 连接、会话与重连
+
+Addon 在 `world.afterEvents.worldLoad` 后启动，只启动一次。
+
+1. 读取并校验配置，构造 `Authorization` header 后调用 `websocket.connect(url, [header])`。
+2. 连接成功后立即发送：
+
+   ```json
+   { "type": "hello", "version": 1, "session": "<worldId>:<tick>:<counter>:<nonce>" }
+   ```
+
+   - `worldId` 是不含世界 seed 的随机不透明标识，持久化在世界的动态属性 `bewright.addon.worldId.v1` 中；动态属性不可用时在本次运行内复用同一内存随机值。重连沿用同一世界标识。
+   - 每次连接生成新的 `session`，重连或重载不会复用旧 `session`。
+3. 在收到 `{ "type": "ready", "version": 1 }` 之前不处理 `request`；版本不匹配的 `ready` 被忽略。握手默认超时 `100` tick。只有收到合法 `ready` 才清零连续失败计数。
+4. 请求只会在 `system.run` 排到的可写 tick 上执行（世界读取和 `startBuild` 启动均不在 WebSocket 回调里直接做）；实际方块写入由 `@bewright/bedrock` 的 `startBuild` 按 tick 调度。
+5. 连接失败、hello/ready 握手超时、或在 ready 前提前 close 都计入失败次数并清理对应握手定时器；只有收到合法 `ready` 才清零失败计数，旧定时器即使残留也会因连接状态/会话不匹配而无效。失败后按有界指数退避自动重连：初始 `100` tick，每次翻倍，封顶 `1200` tick；连续失败 `8` 次后暂停重连（避免反复失败的 BDS beta WebSocket 连接导致服务器异常），可通过重新加载世界重新开始。首次失败只报告一次，日志不回显原生错误 message。
+6. 断线时已启动的 `build` 任务继续运行；重连后的新会话只发送新的 `hello`，不重放旧请求，也不补发旧响应。旧 socket 的迟到消息与此前已排队但尚未执行的回调会因会话不再匹配而被丢弃。任务结果通过新会话的 `job` 查询取得。
+
+## 协议
+
+所有消息均为 JSON 文本。
+
+### 请求与响应
+
+外部发送：
+
+```json
+{ "type": "request", "id": "request-id", "method": "players", "params": {} }
+```
+
+Addon 回复：
+
+```json
+{ "type": "response", "id": "request-id", "ok": true, "result": {} }
+```
+
+或：
+
+```json
+{
+  "type": "response",
+  "id": "request-id",
+  "ok": false,
+  "error": { "code": "INVALID", "message": "..." }
+}
+```
+
+响应级错误码固定为：`INVALID`、`FORBIDDEN`、`NOT_FOUND`、`CONFLICT`、`BUSY`、`UNLOADED`。
+
+- `INVALID`：消息/方法/参数结构、整数范围、大小限制、程序语法/静态校验或参数解析失败。
+- `FORBIDDEN`：非 overworld、超出 `bewrightBounds`、方块不在白名单等权限问题。
+- `NOT_FOUND`：任务 ID 不存在或已过期/被历史淘汰。
+- `CONFLICT`：相同任务 ID 在去重窗口内用于不同的 build 请求。
+- `BUSY`：活跃任务数达到并发上限（默认 2）。
+- `UNLOADED`：读取方块或写入时目标区块未加载，或未加载重试耗尽。
+
+无效 JSON、超过消息字符上限（默认 262144）、缺少合法 `id` 或非 `request` 消息会被忽略；`id` 必须是 1..128 字符字符串。
+
+### 方法
+
+#### `players`
+
+请求 `params: {}`，结果：
+
+```json
+{ "players": [{ "name": "Alex", "dimension": "overworld", "location": { "x": 0, "y": 64, "z": 0 } }] }
+```
+
+所有玩家均被列出，但写入/读取操作本身仍限制在 overworld。
+
+#### `inspect`
+
+请求：
+
+```json
+{
+  "dimension": "overworld",
+  "min": [0, 0, 0],
+  "max": [4, 1, 4]
+}
+```
+
+- `dimension` 必须是 `overworld`；`min`/`max` 是半开范围 `[min, max)`，坐标必须是安全整数且每轴 `min < max`。
+- 体积最多 512 格；范围必须完全落在 `bewrightBounds` 内。
+- 在可写 tick 读取每个格子的 `block.type.id` 与 `block.permutation.getAllStates()`，结果：
+
+```json
+{
+  "blocks": [
+    { "x": 0, "y": 0, "z": 0, "name": "minecraft:stone", "states": { "axis": "y" } }
+  ]
+}
+```
+
+区块未加载时返回 `UNLOADED`。
+
+#### `build`
+
+请求：
+
+```json
+{
+  "id": "task-id",
+  "program": "{...ProgramV1 JSON text...}",
+  "origin": { "x": 0, "y": 0, "z": 0 },
+  "dimension": "overworld",
+  "params": { "seed": 1 }
+}
+```
+
+- `id`：1..64 字符，字符集 `[A-Za-z0-9._:-]`。
+- `dimension` 必须是 `overworld`。
+- `origin` 必须恰好包含安全整数 `x/y/z`。
+- `params` 可省略；若提供，只接受安全整数键值，最多 32 项，再经 `parseProgram` 返回定义的参数声明校验。
+- `program` 必须是 JSON 字符串且字符数不超过 65536；实际调用公开的 `parseProgram(program)`，沿用其默认 `ProgramLimits`（字节、深度、节点、操作、迭代、写入格、块 chunk、锚点等）。
+- 程序内容会被扫描全部 `fill` / `set` 的 `block` 字段，只允许 `minecraft:` 命名空间白名单：`stone`、`stone_bricks`、`air`、`dirt`、`cobblestone`、`oak_planks`、`glass`、`oak_log`。不含受重力影响会掉落的 `sand` / `gravel`；其他 namespace、未知方块与危险方块返回 `FORBIDDEN`。
+- 程序声明的 `bounds` 加上 `origin` 后必须完整落在配置的 `bewrightBounds` 内，否则返回 `FORBIDDEN`，不会创建任务。
+- 通过校验后调用 `startBuild(definition, { dimension: overworld, origin, allowedBounds: bewrightBounds, params: 已解析参数, limits: ADDON_BUILD_LIMITS })`。`ADDON_BUILD_LIMITS` 为 `blocksPerTick: 512`、`callsPerTick: 16`、`stepsPerTick: 8`、`maxChunkRetries: 2`、`maxBlocks: 32768`、`maxSteps: 100000`。
+- 只使用 `parseProgram` 解析出的受限程序，不执行任意 JS、不调用命令。
+
+#### `job` / `cancel`
+
+请求 `params: { "id": "task-id" }`。
+
+`build`、`job`、`cancel` 的 `result` 共享同一任务描述结构：
+
+```json
+{
+  "id": "task-id",
+  "phase": "writing",
+  "progress": {
+    "phase": "writing",
+    "blocksWritten": 16,
+    "totalBlocks": 64,
+    "generationSteps": 12
+  }
+}
+```
+
+- `phase` 直接来自 SDK 的 `BuildProgress.phase`：运行中为 `validating` / `generating` / `writing`，终态为 `done` / `failed` / `cancelled`。
+- 成功终态额外包含 `stats`、`bounds`、`anchors`，以及 `result: { bounds, anchors, stats }`；`bounds` 是世界坐标半开范围（空模型为 `null`），`anchors` 是世界坐标命名锚点对象。
+- 失败终态包含 `reason` 与 `error: { code, message, stats? }`；`code` 为 `BuildError.code`（如 `INVALID` / `UNLOADED` / `WRITE_FAILED` / `CANCELLED`），`message` 为原因。取消时 `phase` 为 `cancelled`。
+- 运行中不伪造 `stats` 或最终 `result`；`stats` 仅在终态可用。
+- `cancel` 对活跃任务调用 `job.cancel()` 并等待其 `done` 结算后返回；对已终态任务幂等返回当前状态。取消不回滚已经写入的方块。
+- 未知或已过期任务 ID 返回 `NOT_FOUND`。
+- 预期请求校验（权限、非法参数、非法程序、越界、非法状态等）在 `system.run` 调度回调内部直接同步 `try/catch` 形成 `ok:false` 错误响应，不通过 async 函数抛出 reject；运行时异步 `job.done` 的成功/失败均被显式观察、记录并对外报告，不会丢失真实错误或产生未处理拒绝。
+
+## 任务并发、幂等、去重窗口与历史
+
+- **并发上限**：默认最多 `2` 个活跃（非终态）任务；新 ID 达到上限返回 `BUSY`。同一 ID 的幂等重复请求直接返回已有任务，不占新槽位。
+- **任务 ID 幂等**：对相同 ID 与相同请求指纹（`program`、`origin`、`dimension`、已解析规范化 `params`）重复 `build` 时，不重新启动任务，直接返回该任务当前状态或终态结果。相同 ID 但请求指纹不同返回 `CONFLICT`。
+- **去重窗口**：终态任务完成后保留 `6000` tick（20 TPS 下约 5 分钟）用于幂等查询/取消与结果查询；超过窗口或超出历史数量后移除，相同 ID 可重新使用。
+- **历史数量**：非活跃终态任务最多保留最近 `32` 条（先按完成 tick 淘汰最旧），活跃任务不计入历史淘汰。被淘汰的任务 `job`/`cancel` 返回 `NOT_FOUND`。
+
+## 本地测试覆盖
+
+`tests/engine/addon.test.ts` 使用注入的 fake host/socket/job 覆盖：无配置/无效配置拒绝连接且日志不含令牌、`Authorization` header 与 `hello`/`ready` 握手、会话/世界标识轮换、`players`/`inspect`/`build`/`job`/`cancel` 协议与错误码、overworld/配置范围/512 格/方块白名单/整数参数/大小限制、可写 tick 延迟、预期校验错误在调度 tick 内同步形成错误响应、异步 `job.done` 失败被观察报告、取消不回滚语义、并发 `BUSY`、任务幂等与 `CONFLICT`、历史淘汰与去重窗口过期、有界退避与失败上限、断线后任务继续且不重放旧请求/旧响应、旧会话消息丢弃。
+
+`tests/engine/addon-build.test.ts` 调用真实 `bun apps/addon/build.ts --out` 生成临时行为包，检查 `manifest.json`（含 `@minecraft/server-admin` 的 BDS 模块版本 `1.0.0-beta`）、固定 UUID/依赖、外置模块、脚本无 Node/Bun 内部依赖与无内嵌令牌，以及拒绝覆盖非空目录和缺失 `--out`。
+
+除本地构建与 host 注入测试外，正式 Addon 已在隔离 BDS `1.26.70.3` 中通过六接口验收（含 `@minecraft/server`、`@minecraft/server-net`、`@minecraft/server-admin` 模块加载、Authorization WebSocket 连接、真实 `parseProgram` + `startBuild` 请求链路）；尚未发布，也未在真实客户端完成外观/交互实测。
