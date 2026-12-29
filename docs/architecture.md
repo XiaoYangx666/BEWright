@@ -3,7 +3,8 @@
 ## 分层
 
 ```
-packages/                     工作区包（core / blocks / authoring / structure / preview / raster / leveldb / world）
+apps/addon/                   官方薄 BDS 行为包示例（外部网络/Addon 层，SDK 包不依赖）
+packages/                     工作区包（core / blocks / authoring / runtime / bedrock / structure / preview / raster / leveldb / world）
 ├── core/src/                 体素 IR 与布局合成
 │   ├── structure.ts          16³ Chunk、Uint16 索引、全局 Palette、fill/set/get/paste/inspect
 │   ├── components.ts         有序图层与 replace() 局部替换
@@ -33,6 +34,15 @@ packages/                     工作区包（core / blocks / authoring / structu
 │   ├── water/                分开契约、几何规划、最终模型检查与施工
 │   ├── terrain/              分开纯地形场、配方与施工
 │   └── vegetation.ts / woodland.ts / operators.ts / recipes.ts / railing.ts / plants.ts / tree.ts
+├── runtime/src/              宿主无关运行时（core 建模与 authoring/definition 的公开转导）
+│   ├── index.ts              转导 stepped 与 program
+│   ├── stepped.ts            generateBuilding / generateBuildingSteps / defineSteppedBuilding：参数解析、分步驱动、模型与锚点校验
+│   ├── program-schema.ts     受限 JSON ProgramV1 类型、默认限额与 ProgramError
+│   ├── program.ts            parseProgram：严格 JSON 预检、静态校验与分步定义包装
+│   └── program-execute.ts    executeProgram：白名单解释执行、资源计数、分步让出与锚点输出
+├── bedrock/src/              Bedrock 脚本写入适配器（M2-M4 本地实现，未发布；无网络依赖）
+│   ├── engine.ts             宿主无关构建任务：分步/按 tick 预算、取消、范围与状态校验、写入、锚点与有限重试
+│   └── index.ts              @bewright/bedrock 根入口：startBuild 与 @minecraft/server 宿主适配
 ├── structure/src/            .mcstructure 检查、原样复制与普通模型编解码
 │   └── nbt.ts                独立的 big-endian 与 Bedrock little-endian NBT 读写适配（供世界格式复用）
 ├── preview/src/              相机、选区、网格、光照、区块封包、SVG 和三视图 PNG
@@ -44,6 +54,7 @@ packages/                     工作区包（core / blocks / authoring / structu
 
 src/                          工具本体与兼容入口（可独立发布）
 ├── index.ts                  公共聚合入口，另有 core/blocks/authoring 等公开子路径
+├── connect/                  本机 /mc/ HTTP/WebSocket 连接桥（仅外部 CLI/Addon 层）
 ├── core/                     转导 @bewright/core（旧 bewright/core 子路径继续可用）
 ├── blocks/                   转导 @bewright/blocks（旧 bewright/blocks 子路径继续可用）
 ├── structure/                转导 @bewright/structure（bewright/structure 公共子路径）
@@ -101,7 +112,7 @@ src/                          工具本体与兼容入口（可独立发布）
     └── commands/             init/list/check/build/preview/export/import/deployment(target, deploy, diff)/pack/blocks/registry/clean
 ```
 
-八个工作区包各自提供公共入口，旧 `bewright/*` 入口继续可用。独立安装 `@bewright/preview` 可计算相机、构建和压缩网格、生成 SVG 及三视图 PNG，只依赖 core 和 blocks。`@bewright/authoring` 保留 `defineBuilding`、`createScene`、施工、地形与检查，不查目录、不写产物；`@bewright/world/java` 只写新 Java 世界，`@bewright/world/bedrock` 用 `@bewright/leveldb` 完成 Bedrock 存档读写，均不调用 sidecar。磁盘缓存、Three.js 交互页面和 CPU 截图编排仍由 CLI 管理。详见 [Bedrock 存档层](bedrock-save-layer.md)。
+十个工作区包各自提供公共入口，旧 `bewright/*` 入口继续可用。独立安装 `@bewright/preview` 可计算相机、构建和压缩网格、生成 SVG 及三视图 PNG，只依赖 core 和 blocks。`@bewright/authoring` 保留 `defineBuilding`、`createScene`、施工、地形与检查，不查目录、不写产物；`@bewright/runtime` 转导 core 建模与 `defineBuilding`/参数类型，提供同步 `generateBuilding`、分步 `generateBuildingSteps`、`defineSteppedBuilding`、锚点校验与受限 JSON `parseProgram`，不引入诊断、文件系统或 CLI（M1/M3/M4 本地实现；当前经工作区/本地 tarball 与隔离 BDS 验证，尚未发布）；`@bewright/bedrock` 在包根提供 `startBuild`，调用 runtime 并适配 `@minecraft/server`，按 tick 预算分步生成并写入模型，输出世界坐标锚点、支持取消与有限未加载重试，接受 `parseProgram` 定义并在 `done` 中以 `BuildError('INVALID')` 包装执行期 `ProgramError`（`cause` 保留原错）（M2/M3/M4 本地实现，尚未发布；对消费者只暴露包根入口，内部 `engine.ts` / `createBuild` 不是公共消费入口）；`@bewright/world/java` 只写新 Java 世界，`@bewright/world/bedrock` 用 `@bewright/leveldb` 完成 Bedrock 存档读写，均不调用 sidecar。对外的网络与 Addon 集成在外部 `apps/addon` 与 CLI `connect`/`preview --connect` 层，SDK 包不依赖网络。M5 已于 2026-12-29 在本地交付并通过隔离 BDS `1.26.70.3` 的 `server-net` WebSocket/HTTP 联调（未发布、未线上部署、未验客户端或远端 WSS），证据集中在[程序化建筑 SDK 开发路线图](bedrock-runtime-plan.md)与[隔离 BDS smoke 验证](bedrock-smoke.md)。最短本地上手见[开始创作](authoring-guide.md)、[CLI 参考](cli.md)与[Agent 连接桥实操](connect.md)。示例见[分步迷宫](../examples/procedural-maze/README.md)。磁盘缓存、Three.js 交互页面和 CPU 截图编排仍由 CLI 管理。详见 [Bedrock 存档层](bedrock-save-layer.md)、[程序化建筑 SDK 开发路线图](bedrock-runtime-plan.md)、[M2/M3 Bedrock 写入适配器](bedrock-sdk.md)与 [受限建筑程序 ProgramV1](building-program.md)。
 
 ## 数据流
 
@@ -141,6 +152,10 @@ const png = encodePng(1280, 960, frame.rgb);
 `BuildingDefinition` 另支持可选的 `buildTile(args, tile)` 与 `tileShard`（16 的正整数倍，默认 64）。通过 [src/content/tiles.ts](../src/content/tiles.ts) 的 `forEachBuiltTile()` 与 `buildShardedMeshes()`，可按水平列分片逐片构筑、原地推导墙连接（无 `world.clone()`）、按需开启窗口光照或保持无光照（此时 `halo = 1`）、分批写盘并立即释放该分片。CLI 的 `build` / `import` 目前仍默认调用 `build`，尚未自动分派 `buildTile`。
 
 `content/model.ts` 负责共享模型阶段：`buildModel` 生成并取出 Structure/Components；`prepareModel` 显式选择 Bedrock 墙状态推导或保留源状态（Java 编码器独立推导目标连接）。它不执行建筑检查、渲染、导出或 I/O。`modelSession` 只在一次命令、固定参数内复用生成函数；预览准备结果按源模型和选区复用，不修改源模型，也不跨热更新缓存建筑函数。
+
+`@bewright/runtime` 提供无宿主的生成路径：`generateBuilding(definition, params = {})` 同步消耗 `generateBuildingSteps`，按现有参数解析执行普通 `build()` 或分步 `buildSteps`，从 `Structure` 或 `Components` 取得合成后的 `Structure`，校验声明 `bounds` 与命名锚点，返回 `{ world, bounds, args, anchors }`（`bounds` 为声明的半开范围，不是实际占用范围；`anchors` 为局部坐标，默认 `{}`）。`defineSteppedBuilding` 合成兼容的同步 `build` 并保留 `buildSteps`；`generateBuildingSteps` 逐步驱动并透传取消 `finally`，普通定义一次完成。`parseProgram(text, limits?)` 严格解析受限 JSON ProgramV1，静态错误直接抛出 `ProgramError`，执行器 `executeProgram` 以白名单指令和资源限制逐步生成定义兼容的模型/锚点；程序限额只约束解析/执行，不代替宿主范围与业务授权。生成完成后的稀疏模型扫描、锚点/范围/高度校验与唯一状态解析仍在单个预算片内同步完成，不按生成步切片。它不执行 `check()`，也不带入文件系统、CLI 或诊断阶段；直接执行可信 JS 或受限程序，均不能抢占或沙箱化。`examples/demo-arch/building.ts` 与分步迷宫 `examples/procedural-maze/building.ts` 均从该公开入口导入，同一份源码供 CLI 和运行时/MC 使用。
+
+`@bewright/bedrock` 的 M2/M3/M4 本地实现面向已验证的小型可信模型：`startBuild(definition, options)` 通过 runtime 的 `generateBuildingSteps` 分步生成（`limits.stepsPerTick` / `progress.generationSteps`），接受 `parseProgram` 产出的程序定义，再将模型写入授权范围并返回世界坐标 `anchors`；程序执行期间抛出的 `ProgramError` 经 `done` 包装为 `BuildError('INVALID')`，原始错误保存在 `cause`；支持取消、写入前状态校验和未加载区块的跨 tick 有限重试。默认预算（4096 格 / 64 调用 / 32 生成步）不代表最优；Bun 侧本地生成计时非 BDS 游戏内计时。M2-M5 验收与写入失败/未加载实测记录见[程序化建筑 SDK 开发路线图](bedrock-runtime-plan.md)与[隔离 BDS smoke 验证](bedrock-smoke.md)；网络只在外部 Addon 与 CLI 层，SDK 不依赖网络，M5 本地交付尚未发布、线上部署、客户端或远端 WSS 验收。消费者只使用包根 `startBuild`，不要深层引用引擎文件。
 
 模型基准：从仓库根执行 `bun --conditions=bewright-src tools/bench-model.ts examples/demo-arch`，最后一个参数可替换为可信建筑目录。每次单独启动进程，使用默认建筑参数，记录构筑、统计、预览准备的耗时和截至各阶段的进程 RSS 高水位（MiB），以及调色板和区块内容的 SHA-256。高水位包含运行时，不能当作阶段净分配量。基准不生成网格、不写世界。`Components` 追加时直接覆盖，替换时遍历旧层及新层独有的非 VOID 格，避免维护逐格坐标表。装配仍会保留完整模型；`import --layout` 的合成结果也仍是完整 `Structure`。
 
@@ -252,7 +267,7 @@ node dist/cli/index.js <command>
 
 编译入口避免 CLI 运行时依赖 `tsx` / esbuild 的子进程与管道。安装后的 `bewright` 直接使用 `dist/cli/index.js`。
 
-仓库内使用 `file:` 依赖，其他本地项目仍可用 `file:../BEWright` 安装兼容包。`bun run pack:packages [DESTINATION]` 构建待发布的根包和六个库的 tarball，默认写入 `artifacts/packages/`。这些包用版本号声明相互依赖；发布前试装时，用测试项目的 `overrides` 将所需的 `@bewright/*` 依赖指向对应的本地 tarball。各工作区包不得反向导入根包 `bewright`。
+仓库内使用 `file:` 依赖，其他本地项目仍可用 `file:../BEWright` 安装兼容包。`bun run pack:packages [DESTINATION]` 构建待发布的根包和十个库的 tarball，默认写入 `artifacts/packages/`。这些包用版本号声明相互依赖；发布前试装时，用测试项目的 `overrides` 将所需的 `@bewright/*` 依赖指向对应的本地 tarball。各工作区包不得反向导入根包 `bewright`。
 
 `dist/cli/index.js` 和实时预览 worker 在 Node 下启动时注册 `resolve-hooks.ts`。相对的 `.js` / `.mjs` 解析失败后改试 `.ts` / `.mts`。外置建筑找不到 `bewright` 或其工作区库时，回退到启动当前 CLI 的安装。
 

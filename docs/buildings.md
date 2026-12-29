@@ -1,6 +1,6 @@
 # 建筑内容契约
 
-BEWright 把建筑当作**外部内容**：工具本体 `src/` 不包含任何具体建筑，也不静态 import 建筑代码。每个建筑是一个独立文件夹，通过清单被发现，通过 `defineBuilding()` 声明自己的一切。
+BEWright 把建筑当作**外部内容**：工具本体 `src/` 不包含任何具体建筑，也不静态 import 建筑代码。每个建筑是一个独立文件夹，通过清单被发现，通过 `defineBuilding()` 声明自己的一切。最短本地上手见[开始创作](authoring-guide.md)与[CLI 参考](cli.md)；在 Minecraft 内使用或接入本机 Agent 见[受限建筑程序 ProgramV1](building-program.md)、[Agent 连接桥实操](connect.md)与[隔离 BDS smoke 验证](bedrock-smoke.md)。
 
 ## 目录结构
 
@@ -77,7 +77,7 @@ export default defineBuilding({
 
 一次命令、固定参数内，相同的 `build` 函数会被复用；视图的状态准备在分离快照上执行。生成函数应创建自己的模型；检查函数只检查，不修改模型。
 
-建筑统一从 `bewright` 或其公开子路径导入 API。独立项目可安装工具包以获得类型声明，也可让 `bewright` 直接加载外部目录。没有 `package.json` 的建筑目录推荐用 `.mts` 或 `.mjs` 声明 ESM；`bewright init <id>` 会创建最小示例。
+建筑统一从 `bewright`、其公开子路径或可移植入口 `@bewright/runtime` 导入 API。独立项目可安装工具包以获得类型声明，也可让 `bewright` 直接加载外部目录。没有 `package.json` 的建筑目录推荐用 `.mts` 或 `.mjs` 声明 ESM；`bewright init <id>` 会创建最小示例。
 
 ### `BuildingDefinition` 字段
 
@@ -100,6 +100,90 @@ export default defineBuilding({
 
 使用 [`createScene`](authoring-guide.md) 时返回 `scene.world` 即可。框架自动执行场景中注册的构件检查与额外断言，
 即使建筑省略 `check()`，这部分检查仍会运行。建筑自有 `check()` 用于补充自己的场景规则。
+
+### 可移植入口与同步生成 `generateBuilding`
+
+`@bewright/runtime` 提供不依赖文件系统、CLI、诊断流水线或网络的公开入口（当前尚未发布、未线上部署；M1-M5 本地 tarball 独立消费验证与隔离 BDS 结果集中在[程序化建筑 SDK 开发路线图](bedrock-runtime-plan.md)与[隔离 BDS smoke 验证](bedrock-smoke.md)；M5 连接仅在外部 Addon/CLI 层）。它转导出 `@bewright/core` 的 `Structure`、`Components`、`block`、`AIR`、`Box`、`State`、`Vec3` 等建模 API，以及 `@bewright/authoring/definition` 的 `defineBuilding`、`BuildingDefinition` 和参数类型。建筑入口可以从这里导入，同一份 `building.ts` 既供 CLI 发现与构建，也供运行时调用；仓库的 `examples/demo-arch/building.ts` 即使用该公开入口：
+
+```ts
+// examples/demo-arch/building.ts（节选）
+import { block, Components, defineBuilding, Structure } from '@bewright/runtime';
+
+export default defineBuilding({
+  id: 'demo-arch',
+  name: 'Demo Arch',
+  bounds: { min: [0, 0, 0], max: [9, 8, 7] },
+  params: { height: { type: 'int', default: 5, min: 4, max: 7 } },
+  build({ height }) {
+    // 返回 Structure 或 Components
+  },
+});
+```
+
+同步调用入口为：
+
+```ts
+import { generateBuilding } from '@bewright/runtime';
+import demoArch from './examples/demo-arch/building.js';
+
+const { world, bounds, args, anchors } = generateBuilding(demoArch, { height: 4 });
+```
+
+`generateBuilding(definition, params = {})` 返回 `{ world, bounds, args, anchors }`：`world` 是 `Structure`，`bounds` 是 `Box`，`args` 是解析后的 `BuildingArgs`，`anchors` 是命名局部锚点（没有声明时默认为 `{}`，见下文）。参数沿用与 CLI 相同的默认值、类型转换、范围/枚举校验和未知参数拒绝逻辑；`build` 可以返回 `Structure` 或 `Components`，`world` 是最终合成模型，保留负坐标与显式空气。
+
+`bounds` 返回的是定义中声明的 `definition.bounds`，不是该次生成模型的实际占用范围；实际占用范围查询 `world.inspect().bounds`（无占用方块时为 `null`，显式空气不计入占用）。模型写入的任何位置都必须落在声明的半开 `bounds` 内，越界的普通方块或显式空气都会被拒绝；声明范围本身允许负坐标。
+
+该入口是**同步可信代码**调用：它直接执行建筑生成逻辑，无法从外部暂停或抢占，也没有资源上限或沙箱，只适合已验证的小型可信建筑。它**不执行**建筑的离线 `check()`；`bewright build` / `bewright check` 仍按各自的检查流程运行建筑检查。
+
+### 分步生成与命名锚点 `defineSteppedBuilding`
+
+建筑定义可以使用分步生成器，在保持 `BuildingDefinition` 兼容的同时按步骤让出控制权：
+
+```ts
+import { AIR, Structure, block, defineSteppedBuilding } from '@bewright/runtime';
+
+export default defineSteppedBuilding({
+  id: 'tower',
+  name: 'Tower',
+  bounds: { min: [0, 0, 0], max: [8, 16, 8] },
+  *buildSteps({ height }) {
+    const world = new Structure();
+    world.set(0, 0, 0, block('stone'));
+    yield; // 可被调用方逐步推进的一个协作步骤
+    return {
+      model: world,
+      anchors: { entrance: [0, 0, 0] },
+    };
+  },
+});
+```
+
+`defineSteppedBuilding(def)` 接收省略 `build` 的 `BuildingDefinition` 加上 `buildSteps(args): Generator<void, { model: BuildingModel; anchors?: Readonly<Record<string, Vec3>> }, void>`，经现有 `defineBuilding` 校验后返回兼容定义：
+
+- 自动生成普通 `build(args)`，同步驱动 `buildSteps` 到完成并返回最终 `model`；CLI/现有内容流水线无需修改即可使用。
+- 保留 `buildSteps`，供运行时分步驱动。`generateBuilding` 对分步定义优先使用 `buildSteps`，不会同时调用 `build` 与 `buildSteps` 重复生成。
+- `generateBuildingSteps(definition, params = {})` 返回 `Generator<void, GeneratedBuilding, void>`，每次 `.next()` 推进一个让出的步骤，结束时产出完整的 `GeneratedBuilding`；对普通只有 `build` 的定义同步完成并返回同样结果。两者共享参数解析、模型范围校验与锚点校验。
+- `GeneratedBuilding.anchors` 是必需字段，值为局部坐标下的 `Readonly<Record<string, Vec3>>`，未声明时默认为 `{}`。锚点名必须以字母开头，只含字母、数字、`_`、`-`；每个坐标必须是安全整数，且落在声明的半开 `bounds` 内（`min` 含、`max` 不含）。返回结果使用冻结副本。
+- 对生成器迭代器调用 `.return()` 或 `.throw()` 会透传到 `buildSteps` 内部，使 `try/finally` 的清理逻辑运行；返回后不再推进步骤，已产生的局部模型不会回滚。每个步骤仍是同步可信 JS，没有抢占、超时或沙箱。
+
+仓库示例 `examples/procedural-maze/building.ts` 使用该入口：参数为整数 `seed`（默认 `1`，生成时归一化为 `uint32`，即 `seed >>> 0`）、奇数 `width` / `depth`（`5..63`，默认 `15`）、`wallHeight`（`2..6`，默认 `3`）。模型填满实际 `width × wallHeight+1 × depth` 范围：`y=0` 地面为 `minecraft:stone`，`y=1..wallHeight` 墙为 `minecraft:stone_bricks`、路径为显式 `minecraft:air`；本地确定性 PRNG 驱动迭代 DFS 遍历所有单元，新增单元与回溯弹栈都计为工作量并每 8 个工作单元让出一次，入口/出口位于相对的 `z` 边界，返回局部锚点 `entrance` / `exit`。示例配有 `blockwright.building.json` 和 `README.md`，可直接经 CLI `check` / `build` / `preview` 加载；CLI 当前不输出锚点，读取锚点请使用 runtime 返回结果：
+
+```ts
+import { generateBuildingSteps } from '@bewright/runtime';
+import maze from '../examples/procedural-maze/building.js';
+
+const iterator = generateBuildingSteps(maze, { seed: 7 });
+let step = iterator.next();
+while (!step.done) {
+  // 调用方可在这里做每个步骤之间的调度/检查
+  step = iterator.next();
+}
+const { world, anchors } = step.value;
+```
+
+### 受限建筑程序 `parseProgram`
+
+`@bewright/runtime` 同时提供受限 JSON 程序入口 `parseProgram(text, limits?)` 及 `ProgramV1`、`ProgramLimits`、`ProgramError` 等公开类型。解析和静态校验成功后返回与 `defineSteppedBuilding` 兼容的分步定义，可直接用于 `generateBuilding` / `generateBuildingSteps` 或 `@bewright/bedrock` 的 `startBuild`。程序只定义局部几何与命名锚点，不负责方块业务授权；宿主仍须约束 `allowedBounds`、`dimension.heightRange` 与方块状态，失败或取消不回滚已写方块。`parseProgram` 的静态错误直接抛 `ProgramError`；经 `startBuild` 执行时的程序错误在 `job.done` 中以 `BuildError('INVALID')` 拒绝并保留原始 `cause`。格式、限制、错误和两个示例见[受限建筑程序 ProgramV1](building-program.md)。
 
 ### 大型构件的平移与裁剪
 

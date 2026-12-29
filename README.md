@@ -26,6 +26,16 @@ bun dist/cli/index.js preview demo-arch --watch
 
 需要持续开发一张地图时，可复制 [建筑项目范本](examples/building-project/README.md)。范本包含一个可预览的小建筑和地图布局，使用 `src/` 管理源码、`dist/` 收集产物、`cache/` 保存缓存，并提供首次导入和后续差量部署的命令。
 
+## 程序化建筑 SDK（本地交付，未发布）
+
+公共 SDK 位于 `packages/`，当前只通过仓库工作区与本地 tarball 产物验证，**尚未发布**，不要从 npm 安装。建筑定义从 `@bewright/runtime` 的 `defineBuilding` / `defineSteppedBuilding` 开始：同一份 `building.ts` 既能由 CLI 构建，也能在 Minecraft `@minecraft/server` 脚本中经 `@bewright/bedrock` 的 `startBuild(definition, options)` 按 tick 写入；无 MC 宿主可直接调用 `generateBuilding` 或 `generateBuildingSteps`。
+
+- 最短本地上手：[快速开始](#快速开始)、[CLI 参考](docs/cli.md)、[建筑内容契约](docs/buildings.md)、[Agent 连接桥实操](docs/connect.md)
+- SDK 契约与同源码用法：[建筑内容契约](docs/buildings.md)、[受限建筑程序 ProgramV1](docs/building-program.md)、[M2/M3 Bedrock 写入适配器](docs/bedrock-sdk.md)、[SDK 开发路线图](docs/bedrock-runtime-plan.md)
+- 分步迷宫示例：[examples/procedural-maze/building.ts](examples/procedural-maze/building.ts)（[说明](examples/procedural-maze/README.md)）
+- Agent 连接桥实操：[docs/connect.md](docs/connect.md)（`bewright connect` / `preview --connect` 的最小 Bun fetch 读写流程）
+- M1-M5 已本地交付：M5 外部 Addon + CLI connect 已通过隔离 BDS 真实 HTTP/WS 联调，证据集中在[路线图](docs/bedrock-runtime-plan.md)与[隔离 BDS smoke 验证](docs/bedrock-smoke.md)。网络只在外部示例与 CLI 层，SDK 包不依赖网络；当前仅通过工作区和本地 tarball 验证，**未发布、未线上部署、未验客户端或远端 WSS**。本地打包验证入口：`bun run verify:packages`（会先构建并打包本地 tarball）。
+
 ## 写入世界存档
 
 直接写入世界使用纯 TypeScript 实现，不需要 Cargo、Rust 工具链或 sidecar 二进制。
