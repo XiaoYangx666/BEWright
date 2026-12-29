@@ -1,0 +1,10 @@
+{
+  "schemaVersion": 1,
+  "id": "vermilion-citadel",
+  "name": "绯云城",
+  "entry": "./building.mts",
+  "editions": [
+    "bedrock",
+    "java"
+  ]
+}

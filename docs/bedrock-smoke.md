@@ -52,6 +52,9 @@ bun --conditions=bewright-src tools/bedrock-smoke/m5.ts --mode probe --sudo-netn
 
 # M5 正式联调（需要 workspace 已有 apps/addon/build.ts 与 dist/cli/index.js connect）
 bun --conditions=bewright-src tools/bedrock-smoke/m5.ts --mode integration --sudo-netns --json
+
+# 同一场景，服务端显式选择 auto：大平台抽检，小任务仍全量验证
+bun --conditions=bewright-src tools/bedrock-smoke/m5.ts --mode integration --auto-verification --sudo-netns --json
 ```
 
 - 本机直接 `unshare -n` 返回 `Operation not permitted`，因此需要 `--sudo-netns`：脚本只用 `sudo -n /usr/bin/unshare` 创建私有 network namespace，并在执行 BDS 前用 `--setgid/--setuid` 切回当前普通用户的 uid/gid。
@@ -96,6 +99,12 @@ M5 独立工具常用选项：
 | `--port N` | 隔离 netns 内 CLI/HTTP/WebSocket 端口，默认 `4100`；BDS 游戏端口自动另选（`20100..20250` 中避开 API 端口与保留端口） |
 | `--bds-source DIR` | 只读复制 BDS 静态文件的源目录，默认 `/srv/game/server2` |
 | `--startup-timeout-ms` / `--script-timeout-ms` / `--stop-timeout-ms` / `--http-timeout-ms` | 启动、探针/联调、正常 stop、单次 HTTP 超时 |
+| `--auto-verification` | integration：显式配置 `auto` 验证方式（默认 `full`） |
+| `--large` | integration：追加合成的 57×57×42/15,009 格城堡规模负载、重载、拆除、155,952 格清场与完整快照恢复（非原四塔城堡） |
+| `--citadel` | integration：追加仓库现成 `buildings/vermilion-citadel` 原模型 32,-60,-100（37,881 格、2 批）端到端计时、全量回读、强拆/回读，以及至少三轮施工→重启状态保留→精确拆除→再建的循环性能/增长验收；放宽该轮隔离 bounds 以容纳负 Y 范围 |
+| `--citadel-cycles N` | integration：`--citadel` 循环轮数，默认 `3`，必须 `>= 3`；每轮使用新 task/instance id、同源两批计划与隔离新世界 |
+| `--plan-limits JSON` / `--plan-order ORDER` / `--plan-batch-mode MODE` | integration：设置 `bewrightPlanLimits` / `bewrightPlanOrder` / `bewrightPlanBatchMode`（保守模式 `{"blocksPerTick":512,"callsPerTick":16,"stepsPerTick":8}` + `layer` + `boxes`） |
+| `--instance-limits JSON` | integration：设置 `bewrightInstanceLimits`（字段 `maxReadsPerTick/maxWritesPerTick/maxWriteCallsPerTick/maxClearCellsPerTick`；保守 `{"maxReadsPerTick":512,"maxWritesPerTick":512,"maxWriteCallsPerTick":32,"maxClearCellsPerTick":32768}`） |
 | `--keep` / `--json` | 保留临时目录（仍会先删除含令牌的 `secrets.json`，日志已脱敏）/ 输出机器可读 JSON |
 
 M5 只用 `sudo -n unshare --net` 取得私有网络命名空间，绝不在宿主 netns 启用 `lo` 或改宿主机网络；BDS/CLI/HTTP 都在同一私有 netns 内以普通用户运行。临时 token 用 `crypto.randomBytes(32).toString('base64url')` 生成（43 字符），只经 stdin 传入私有子进程环境 `BEWRIGHT_TOKEN` 与临时 `secrets.json`（`0600`），不写入日志、不进入 argv、不落到报告，即使 `--keep` 也会清理 `secrets.json`。
@@ -212,15 +221,63 @@ M4 日志以 `BEWRIGHT_M4|<kind>|<JSON>` 输出，成功标记为 `BEWRIGHT_M4|c
 - **`--mode probe`（最小探针）**：临时生成最小行为包（`m5-probe-entry.ts` 经 Bun 打包，external 三个 BDS 模块），在新建临时世界开启 Beta APIs 后启动 BDS；同一私有 netns 内的普通用户 Bun 进程先起一个最小回环 HTTP+WS 服务，验证 `@minecraft/server-admin` 的 `variables.get`/`secrets.get`（返回 `SecretString`）、`@minecraft/server-net` 的 `http.request`（`Authorization` 头）与 `websocket.connect(url, [new HttpHeader('Authorization', secret)])` 握手/消息往返都携带有效 Bearer；同时验证 `worldLoad` 后 tick 推进、tickingarea 生效与 `overworld` 生成点方块可读。
 - **`--mode integration`（正式联调）**：要求仓库已有 `apps/addon/build.ts` 与 `dist/cli/index.js`；宿主调用 `bun apps/addon/build.ts --out <临时新目录>` 得到正式 `manifest.json`/`scripts/main.js`，复制进新世界并写入 `config/<moduleUUID>/variables.json`（`bewrightUrl=ws://127.0.0.1:<port>/mc/ws`、`bewrightBounds` 为 JSON 字符串）、`secrets.json`（`bewrightToken='Bearer <token>'`）、最小权限的 `config/default/permissions.json` 与模块级 `config/<moduleUUID>/permissions.json`。私有 netns 内以普通用户启动 BDS 与 `bun dist/cli/index.js connect --port <port>`（带临时 `BEWRIGHT_TOKEN`），Agent 端用本机 HTTP 客户端带同一 Bearer 测试全部 `/mc/*` 接口。
 
+**M5.5-A 远处区块回归**：`--mode integration` 在控制台预加载区之外增加三项检查。先对 `(-2040,10,-2048)` 做只读 `inspect`，确认返回 `UNLOADED`；再提交一个 57×4×57 的实心石材平台（X 偏移 8 格，覆盖 5×4 个区块），要求 `done` 且写入 12,996 格；最后在 CLI 重连后确认同一探测点重新返回 `UNLOADED`。该用例验证自动加载及释放后的探测点状态，不代替四塔城堡实测。`remote-auto-load.body.elapsedMs` 包含 HTTP、加载、生成、写入和查询间隔，SDK `stats.ticks` 只统计 SDK 任务。
+
+**M5.5-B 计划上传联调**：同一 `--mode integration` 额外通过 5 项检查：本地 `compileBuildPlan` 将 4×1×4 模型（含显式空气与 VOID）编译为 5 个批次，`POST /mc/plans` 提交清单后逐批上传（首批重放验证幂等、未提前写入）、`done` 后 15 格 `full` 验证通过并回读确认显式空气清除、VOID 保留哨兵金块、其余 stone/dirt 正确；同一清单重放保持 `done`；含 `minecraft:sand` 的计划在批次上传时被 `403 FORBIDDEN` 拒绝且任务终态 `failed`、零写入。
+
 **BDS 1.26.70.3 实测兼容性结论**：
 
 - **Beta APIs**：临时世界 `level.dat` 的 `experiments` compound 写入 `gametest: byte(1)`（由 `@bewright/structure/nbt` 编解码修改，保留原字段），BDS 启动日志出现 `Experiment(s) active: gtst`，三个 beta/脚本模块可加载。
-- **最小模块权限**：`config/default/permissions.json` 只允许 `@minecraft/server`；`@minecraft/server-net` 与 `@minecraft/server-admin` 只在本次运行的具体脚本模块 UUID 的 `config/<moduleUUID>/permissions.json` 中开放（连同 `@minecraft/server`，不含未使用的 `@minecraft/server-ui`），不对默认或其他包授权。在 BDS 1.26.70.3 上该最小权限方案同时通过 `--mode probe`（模块 UUID `40284bf5-6b38-44a0-90f0-b8f30d0fc8dc`）与 `--mode integration`（模块 UUID `9d3c7e4a-5b1f-4c8a-a2d6-1e0f9b8c7d20`，21 项检查全过），因此保留该方案。对照：只写 `config/default/permissions.json`（即使列全模块）而不写模块级权限时，探针全部检查失败；写入实际模块 UUID 的 `permissions.json` 后才通过。
+- **最小模块权限**：`config/default/permissions.json` 只允许 `@minecraft/server`；`@minecraft/server-net` 与 `@minecraft/server-admin` 只在本次运行的具体脚本模块 UUID 的 `config/<moduleUUID>/permissions.json` 中开放（连同 `@minecraft/server`，不含未使用的 `@minecraft/server-ui`），不对默认或其他包授权。在 BDS 1.26.70.3 上该最小权限方案同时通过 `--mode probe`（模块 UUID `40284bf5-6b38-44a0-90f0-b8f30d0fc8dc`）与 `--mode integration`（模块 UUID `9d3c7e4a-5b1f-4c8a-a2d6-1e0f9b8c7d20`，当时 21 项、M5.5-B 后共 29 项检查全过），因此保留该方案。对照：只写 `config/default/permissions.json`（即使列全模块）而不写模块级权限时，探针全部检查失败；写入实际模块 UUID 的 `permissions.json` 后才通过。
 - **依赖版本**：正式 manifest 的 `@minecraft/server-net` 与 `@minecraft/server-admin` 使用 `version: "1.0.0-beta"` 可加载；BDS 拒绝不匹配的 beta 子版本（曾实测 `1.0.0-beta.11940b24` 报 `requested invalid version`/`version conflict`）。
 - **端口隔离**：BDS 与 CLI 在同一 netns 时不能共用 `4100`（BDS 会占用游戏端口导致 CLI `EADDRINUSE`）；工具将 BDS `server-port`/`server-udp-ports` 自动分配到独立端口段，CLI/HTTP/WS 仍用 `--port`（默认 `4100`）。
 - **SecretString**：`secrets.get('bewrightToken')` 返回 `SecretString`，直接传给 `HttpHeader('Authorization', secret)` 与 `HttpRequest.addHeader('Authorization', secret)`，回环服务收到完整 `Authorization: Bearer <token>`；脚本与日志不出现明文。
 
 **正式联调断言**：CLI 报告 BDS 已连接；缺/错认证均 `401 UNAUTHORIZED`；`GET /mc/status` 返回 `connected:true` 与 `session`；`GET /mc/players` 返回数组；`POST /mc/inspect` 返回半开区域逐格 `{x,y,z,name,states}` 且超过 512 格返回 `400 INVALID`；`POST /mc/build` 注入仅含 `minecraft:stone`/`minecraft:stone_bricks`/`minecraft:air` 的 ProgramV1 JSON 文本，等待终态 `done` 后回读整盒逐格比对（含实测写入 11 格、边界与覆盖）；同一 ID 同请求重放返回同一任务（活跃与终态均幂等、不重复启动）；同一 ID 不同请求返回 `409 CONFLICT`；越界 build 返回 `403 FORBIDDEN` 且不产生作业；`DELETE /mc/jobs/:id` 将大任务取消到终态 `cancelled`（生成阶段取消、`blocksWritten=0`）；停止并重启 CLI 后 Addon 自动重连，重连后 HTTP 与新的 build 仍可完成。
+
+## 绯云城循环施工性能验收（`--citadel` + `--citadel-cycles`）
+
+`tools/bedrock-smoke/m5.ts --mode integration --citadel --sudo-netns --json` 在现有单次绯云城构建/强拆/回读之后追加可重复的隔离 BDS 循环（默认 3 轮，`--citadel-cycles N` 必须 ≥3）：
+
+- **对象与安全边界**：只使用仓库 `buildings/vermilion-citadel` 原模型（origin `32,-60,-100`、两批、37,881 格、full 验证、无快照），只在本工具新建的临时世界、私有 netns、普通 uid/gid 的隔离 BDS 中运行；显式配置 `bewrightInstancePermissions={build,overwrite,demolish,restore,clear:true}`，不连接或写入任何真实服/现有世界。每轮以新 task/instance id 重新标记同一份两批计划并上传，轮内流程为：构建 → 校验 `full/37881` 与完整目标格回读 → 选取一个已拥有的非空气/非金块格通过隔离控制台改为 `minecraft:gold_block` 模拟玩家修改 → 检查有复杂状态的调色板格（本版本为 `minecraft:quartz_stairs` 的 `upside_down_bit/weirdo_direction`）→ 停止并重启 BDS 重连 → 校验实例持久化状态、修改格、5 个盒外边界哨兵和状态格仍保留 → 默认精确 `demolish`（非 force-clear）→ 结果断言 `modified=1`、`remainingCells=0`、`writtenCells=37881-baselineSame-1` 并整格回读 owned 格为空气、修改格/哨兵保留 → 清理区块租约。三轮结束后再执行一次最终 `rebuild` 并回读，确认循环结束于真实再建状态。所有轮次的修改格、状态探针、哨兵、回读结果与计时都写入 `result.citadel.cycles`。
+- **每次 flush 的实测口径**：控制器 `job.timings.flushRecords` 逐条记录 `recordBatch`（`periodic`/`final`）与 `complete` 持久化的墙钟 `ms`、`cells`、`boxes`、实际属性存储 `propertySets`/`propertyRemoves` 调用次数及 `propertySetBytes`/`propertyRemoveBytes`（按 UTF-8 key+value 字节，含每次保存的 generation shard 与 root 写入）；`flushCount` 仍只计 `recordBatch`。同时把每次操作前后的 `GET /mc/instances` 摘要（`storage.recordBytes`、`storage.totalBytes`、`cycleInactiveRecordBytes` 等）作为实例空间占用变化记录，并单独累计上传、构建、重启、精确拆除、回读和总墙钟。
+- **增长判定**：`citadel-cycle-storage-growth` 检查每次精确拆除后保留的 inactive/cycle 记录字节是否逐轮单调增加；`citadel-cycle-flush-growth` 检查单次构建内逐次 flush 的 `propertySetBytes` 是否随累计记录增长而单调放大（尾次字节及 bytes/cell 同时超过首次 2 倍即标记增长）；`citadel-cycle-growth` 汇总两者。检查失败会如实令 `ok=false`，用于在增量保存/历史回收完成前复现问题，完成后再复测。功能、权限、验证和持久化检查不因性能基准而放宽。
+
+**2026-12-29 当时版本基线实测**（隔离 BDS `1.26.70.3`，临时新世界，`--mode integration --citadel --sudo-netns --json --script-timeout-ms 600000`；报告 `/tmp/opencode/m5-citadel-cycle-baseline.json`，行为包 `packScriptSha256=99fb170d9bdc222eff32eccf2013bc167a753623c69f82647b989f9f899280e7`，`apps/addon/src/instances/manager.ts` sha256 `6ca10449ed3a95521f86a33bc741ee2298c964c3a6abb0836555d723c8e4064c`，`controller.ts` sha256 `6ba65db1c6956c6eeebdc838ae2f7ed9d7e81357327574796111f4dc565c7acf`；此基线早于实例核心后续增量保存/历史回收改动，核心完成后应另行复测）：
+
+- 3 轮+最终再建全部功能检查通过：每轮 `stats.blocksWritten=37881`、`fillCalls=692`、`mergedBoxes=7099`、`ticks=11`、`verification={requested:'full',applied:'full',checkedCells:37881,failedCells:0}`；重启后实例均恢复 `complete/recorded=37881/confirmed=37881`，修改格 `33,-48,-96` 保持 `gold_block`，`quartz_stairs` 状态 `75,-59,-58` 保持 `upside_down_bit=false/weirdo_direction=3`，5 个边界哨兵保持；精确拆除结果每轮 `writtenCells=37880`、`modified=1`、`remainingCells=0`、`ticks=179`，回读 37,881 个 owned 格与哨兵/修改格零不匹配。
+- 单轮构建（三次几乎一致）：上传 1.71–1.76 s，上传后到 `done` 4.60–4.71 s，提交到 `done` 6.31–6.48 s；11 次周期/终态 `recordBatch` 落盘累计 2.42–2.52 s + `complete` 0.27–0.29 s；每次构建实际属性写 **67 次 set + 49 次 remove**，写入 **1,505,570 字节**（其中周期 flush 1,295,584 字节、complete 209,986 字节），而最终实例记录仅 210,042 字节，说明每次 flush 都重写完整增长记录。逐次 flush 的 `propertySetBytes` 从 24,588 单调涨到 209,762（约 8.5×），单位格写入从 6.36 涨到 83.70 字节/格（约 13×），且 cells/flush 仅在 2.5k–4.1k 波动，明确复现“随历史增长且慢”的问题。`citadel-cycle-flush-growth` 按该序列判为增长。
+- 实例空间变化（每轮精确拆除后）：单条已拆除记录残留 3,863 / 3,867 / 3,869 字节；cycle inactive 记录合计 **3,863 → 7,730 → 11,599 字节**（每轮约 +3,867，线性持续增长），全局动态属性 totalBytes **21,320 → 25,177 → 29,036 字节**；最终再建后 4 个 cycle 记录合计 221,735 字节（3 条 inactive 11,599 + 1 条 complete 210,136），`globalTotalBytes=239,132`。`citadel-cycle-storage-growth` 如实判为持续增长失败。
+- 时间汇总：3 轮构建合计约 19.3 s、精确拆除 28.0 s、重启 9.3 s、两次回读每轮约 15.6–16.3 s，最终再建（含回读）14.9 s；循环基准总墙钟约 126.0 s（含全量 HTTP 回读与轮询）。该基线报告共 66 项检查：64 项功能/回读/持久化检查通过，`citadel-cycle-growth` 与 `citadel-cycle-storage-growth` 两项增长检查如预期失败；同一报告保留的逐次 flush 序列也直接显示上述 8.5× / 13× 增长，当前工具已把该判定纳入 `citadel-cycle-flush-growth`，复测时会同时标记。基线运行 BDS 正常 `Quit correctly`、无 Promise rejection、临时目录清理。
+
+### v2 增量存储 + 终态保留界限最终验收（2026-12-29）
+
+实例核心完成 v2 增量存储/终态回收改造并加入终态摘要数量/过期界限后，重跑同一隔离工具（仅临时新世界/私有 netns/普通 uid/gid，未触碰现有世界或真实服）：
+
+- **隔离 BDS `--citadel`**：`bun --conditions=bewright-src tools/bedrock-smoke/m5.ts --mode integration --citadel --sudo-netns --json --script-timeout-ms 600000`，报告 `/tmp/opencode/m5-citadel-v2-final.json`；BDS `1.26.70.3`、`Quit correctly`、`cleanup=removed`、无 Promise rejection，**67/67 检查通过**。实现指纹：`packScriptSha256=df9f458bf1507d52cc1dfed54eac6e8f214027e5a26d2413ebb9148e506e4c12`，`controller.ts=c290f628f370c2ecac6008bff333cb1f79afba8f1c45476f6a9c19d62c7971d3`，`manager.ts=d0d917a1dcd9f1adbb6f098435810d53401360581a8c8484ff9d20410f608a69`，`store.ts=10cf101a851150a8804f9d5c597da46542ac197490dc428b5503e856fc1ac4e3`，`record.ts=75117397d9bfe51e79009829c78e5290d53ac519c33417d52426060b8fd5cd17`，`operations.ts=565d3e6f95c445bcbb772fd372246e7ba6b71580d99bf81427fec5a75caa48eb`。
+- **隔离 BDS `--large`**：`bun --conditions=bewright-src tools/bedrock-smoke/m5.ts --mode integration --large --sudo-netns --json --script-timeout-ms 600000`，报告 `/tmp/opencode/m5-large-v2-final.json`；BDS `1.26.70.3`、`Quit correctly`、`cleanup=removed`、无 Promise rejection，**53/53 检查通过**。
+
+与旧版同场景（旧基线 `/tmp/opencode/m5-citadel-cycle-baseline.json`，仅 3 轮、无终态保留回收）对比：
+
+| 指标（绯云城 37,881 格/两批/full/单轮） | 旧版基线 | v2 最终 |
+|---|---:|---:|
+| 每轮 11 次周期/终态 `recordBatch` 属性 set / remove | 59 / 42 | **22 / 0**（每批恒 1 delta + 1 root） |
+| 周期 flush 实际写入字节合计 | 1,295,584 | **209,838–209,860**（约 1/6.2） |
+| 全部写入字节（含 complete） | 1,505,570 | **418,841–418,867**（约 1/3.6） |
+| 逐次 flush 写入字节 | 24,588 → 209,762（单调 8.5×） | 13,333–26,526（随批大小波动，无增长趋势；首/末约 22.5k/13.9k） |
+| 逐次 flush bytes/cell | 6.36 → 83.70（13×） | 4.19–6.53（首/末 5.82/5.53） |
+| 周期 `recordBatch` 落盘累计耗时 | 2.44–2.52 s | **1.71–1.77 s** |
+| `complete` 保存耗时 / 字节 | 270–288 ms / 209,986–209,990 | **215–223 ms / 209,003–209,007** |
+| Addon `writeMs`（含落盘与 tick 等待） | 3,061–3,096 ms | **2,122–2,222 ms** |
+| 提交到 `done` | 6,312–6,485 ms | **5,035–5,553 ms** |
+| 完成实例 active 记录 / 全局 totalBytes（构建后） | 210,042 / 227,469 | **209,003 / 222,522** |
+| 单条精准拆除后终态摘要 active 字节 | 3,863–3,869 | **1,339–1,345** |
+| 3 轮后 inactive 记录累计 | 3,863 → 7,730 → 11,599（线性） | 1,339 → 2,682 → 4,027（3 < 保留界 32，窗口内保留） |
+| 终态摘要数量上界/过期 | 无自动回收（永久累积） | **`maxTerminalRecords=32` / `terminalRetentionTicks=6000`（控制器同步 `maxHistoryJobs/dedupTicks`）；36 个独立建拆 id 压测：zero-cell 计数到 32 后恒定 32，最旧 id 被逐出，末 4 轮 totalBytes 恒为 253,058、plateauSpread=0** |
+
+- v2 完成记录 `batches` 均为 `[]`（`citadel-build`/每轮 cycle build/`--large`/终态拆除摘要均断言），仍保留 `recorded/verification/storage/lastOperation` 公共形状；全局重载后实例恢复 `complete/recorded`、修改格、`quartz_stairs` 完整状态和 5 个边界哨兵保持，精确拆除每轮 `writtenCells=37880`、`modified=1`、`remainingCells=0`、179 ticks，owned 格回读零不匹配，最终 `rebuild` 回读 37,881/37,881。
+- 终态保留压测（同 `--citadel` 报告内 36 个 1 格计划建拆循环）：前 21 轮终态摘要数从 11 增至 32 后保持 32，`stressListed` 在 32 饱和；最旧 `m5ret-...-00` 查询 `NOT_FOUND`，最新实例 `demolished/batches=[]` 可查；`totalBytes` 在达到上界后收敛并在末 4 轮稳定为 253,058 字节，证明不是“只变小但永久新增”。活动 session、complete/partial 仍有归属的记录不计入也不被回收（单元测试与 BDS 重建/拆除共同覆盖）。
+- `--large` v2 关键结果：15,009 格构建 `totalMs=1,386 ms`（`writeMs=314 ms`、`periodicFlushMs=179 ms`、`finalFlushMs=27 ms`、`completeMs=36 ms`、`flushCount=4`，`full/15009`，`batches=[]`，完成记录 36,062 字节/全局 48,319 字节；4 次 recordBatch 每批 2 set/0 remove、总写入 36,068 字节，complete 3 set/7 remove、36,062 字节）；重启后重载 2.82 s，实例持久化字节一致；精确拆除 2,155 ms/36 ticks、`writtenCells=15005` 跳过 3 个 `preexisting-same` + 1 个 `modified`、回读 15,009/15,009 且 2 个 VOID 哨兵保留；155,952 格清场 501.6 ms/20 fillCalls/6 ticks/0 read/0 verified，回读全 air 且哨兵保留；完整快照构建 2,392 ms、恢复 2,758 ms，恢复记录 272,480 字节/全局 286,074 字节（`writtenCells=15006` + `alreadyCells=3`）。标准集成中的同材质覆盖/归属裁剪检查继续通过；旧 v1 记录读取、迁移和损坏 fail-closed 由 `bun run check` 单元测试覆盖。
 
 ## 隔离与安全边界
 
@@ -327,7 +384,7 @@ M4 日志以 `BEWRIGHT_M4|<kind>|<JSON>` 输出，成功标记为 `BEWRIGHT_M4|c
 
 **正式联调 `--mode integration --sudo-netns --json`**：
 
-- 行为包：`bun apps/addon/build.ts --out <临时目录>` 产出 `manifest.json=900` 字节、`scripts/main.js=117206` 字节（工作区并发更新后的本轮实测；脚本字节数会随 Addon 更新变化）；依赖 `@minecraft/server-net=1.0.0-beta`、`@minecraft/server-admin=1.0.0-beta`；模块 UUID `9d3c7e4a-5b1f-4c8a-a2d6-1e0f9b8c7d20`，`world_behavior_packs.json` 激活成功。
+- 行为包：`bun apps/addon/build.ts --out <临时目录>` 产出 `manifest.json=900` 字节、`scripts/main.js=117206` 字节（M5.5-A 轮次；M5.5-B 加入 BuildPlan/策略/生命周期钩子后本轮为 184822 字节；脚本字节数会随 Addon 更新变化）；依赖 `@minecraft/server-net=1.0.0-beta`、`@minecraft/server-admin=1.0.0-beta`；模块 UUID `9d3c7e4a-5b1f-4c8a-a2d6-1e0f9b8c7d20`，`world_behavior_packs.json` 激活成功。
 - 最小权限证据：读取临时 BDS 配置确认 `config/default/permissions.json` 的 `allowed_modules` 仅为 `["@minecraft/server"]`；`config/9d3c7e4a-5b1f-4c8a-a2d6-1e0f9b8c7d20/permissions.json` 为 `["@minecraft/server","@minecraft/server-net","@minecraft/server-admin"]`。在此配置下 BDS 加载 Addon、WebSocket 连接、全部 21 项 HTTP/构建/取消/重连检查通过。
 - BDS/CLI：BDS `Version: 1.26.70.3`、`Quit correctly`、退出 `code=0`、`cleanup=removed`；`bun dist/cli/index.js connect --port 4100` 就绪，21 项检查全部通过，退出码 0。
 - 鉴权与只读：缺令牌/错令牌均 `401 UNAUTHORIZED`；`GET /mc/status=200 {connected:true,session:"world-2v-i83td1o7ljsivtwg:103:1:ximis1"}`；`GET /mc/players=200 {players:[]}`；`POST /mc/inspect` 读回临时预填 3×2×3 的 `minecraft:gold_block`；超过 512 格（`min=[0,0,0],max=[9,9,9]`）返回 `400 INVALID`。
@@ -344,3 +401,81 @@ M4 日志以 `BEWRIGHT_M4|<kind>|<JSON>` 输出，成功标记为 `BEWRIGHT_M4|c
   - `AddonRequestError: build origin + program bounds is outside configured bewrightBounds at RequestError (main.js:2170:10)`；栈帧 `fail2 (main.js:2176:25)` → `handleBuild (main.js:2614:12)` → `executeRequest (main.js:2717:27)` → `<anonymous> (main.js:2731:23)`。
   `m5.ts` 现在从脱敏后的 BDS 日志中提取 `res.bds.promiseRejections`（只保留 rejection 头与栈帧，不输出令牌）；随后 16:01 工作区 Addon 更新后的复测中该字段为 `[]`，日志已无上述 rejection。
 - 正式联调依赖仅在仓库已有 `apps/addon/build.ts` 与 `dist/cli/index.js` 时运行；缺失时 `m5.ts --mode integration` 在启动 BDS 前报缺失路径和上面的完整命令，不等待、不安装、不构建全局产物。
+
+**M5.5-B 计划联调实测（2026-12-29 复测，`--mode integration --sudo-netns --json`）**：
+
+- BDS `Version: 1.26.70.3`、`Quit correctly`、退出码 0、`cleanup=removed`；29 项检查全部通过（含 `plan-submit`、`plan-batches-done`、`plan-inspect-readback`、`plan-replay-idempotent`、`plan-policy-rejected`）。
+- 计划：task `m55b-plan-*`，`planDigest=4d5c73f6...`，`totalBlocks=15`，`totalBatches=5`，`upload` 初始 `receivedBatches=0,cachedBytes=0`，完成后 `receivedBatches=5,cachedBytes=0`；首批上传后任务保持 `validating`（未提前写入），首批同内容重放返回 200 且不重复占用缓存。
+- 写入结果：`phase=done`，`stats={blocksWritten:15, fillCalls:15, retries:0, ticks:1, mergedBoxes:15, verification:{requested:'full',applied:'full',checkedCells:15,failedCells:0}}`，`bounds={min:[12,10,10],max:[16,11,14]}`；回读 16 格：显式空气清除 `(12,10,10)`、VOID `(13,10,10)` 保持预填 `minecraft:gold_block`，其余 stone/dirt 全部匹配。
+- 策略：含 `minecraft:sand` 的单批计划清单提交成功，`POST /mc/plans/<id>/batches/0` 返回 `403 FORBIDDEN`（`Block is not a safe stable block: minecraft:sand`），任务终态 `failed`、`error.code=FORBIDDEN`、`totalBlocks=1` 零写入。
+- 本轮未覆盖：上传期限超时/取消释放缓存只在 `tests/engine/addon-plan.test.ts` 单测覆盖，未在 BDS 等 6000 tick；四塔城堡 57×57×42 与实例记录/拆除恢复仍属后续验收。
+
+
+**M5.5-B/C 端到端联调实测（2026-12-29，`--mode integration --sudo-netns --json`）**
+
+- BDS `Version: 1.26.70.3`、`Quit correctly`、退出码 0、`cleanup=removed`、`promiseRejections=[]`；正式行为包 `manifest.json=943` 字节、`scripts/main.js=351991` 字节（随源码版本变化）；42 项检查全部通过。
+- 配置：新增 `bewrightInstancePermissions={"build":true,"overwrite":true,"demolish":true,"restore":true,"clear":true}`（仅隔离测试世界；默认生产配置仍为 `overwrite=false, clear=false`）。
+- 计划与实例：4×1×4/5 批次计划带 `snapshot:true` 经真实 HTTP `/mc/plans*` 写入 15 格；`GET /mc/instances/:id` 返回 `status=complete`、`recorded.cells=15`、`confirmedCells=15`、`snapshot.state=complete`、`snapshot.cells=15`；`GET /mc/instances` 与 CLI `instances`/`instance` 均查到该实例。写回读仍验证显式空气清除与 VOID `gold_block` 保留。
+- 快照恢复（CLI）：2×1×2 石材计划带 `snapshot:true` 覆盖预填 4 格 `gold_block`；写入后回读 4 格 stone，CLI `restore <id>` 操作终态 `done`、`writtenCells=4`，回读恢复为原始 4 格 `gold_block`，实例状态 `restored`。
+- 无快照/冲突/覆盖：无快照实例 `POST /mc/instances/:id/restore` 在创建操作前以 `400 INVALID` 拒绝；重叠计划未确认 `confirmOverwrite` 时最后一批返回 `409 CONFLICT`、任务终态 `failed/CONFLICT` 且不启动写入；带 `{plan, confirmOverwrite:true}` 的计划在服务端开启 `overwrite` 时完成写入，旧实例记录被精确转移为 `recorded.cells=0`、`stopReason.code=OVERWRITTEN`，新实例 `complete` 记录 3 格。
+- 拆除安全（CLI + HTTP）：CLI `demolish` 清除覆盖实例 3 格并保留 VOID `gold_block`，回读 3 格 air；另一 3 格实例先经控制台把一个格改为 `gold_block`，HTTP `demolish` 返回操作终态 `done`、`writtenCells=2`、`skippedByReason.modified=1`，回读被修改格仍为 `gold_block`、两格清除为 air、VOID 哨兵保留，未误删外部修改/未记录格。
+- 独立清场：未带 `confirm:true` 的 `POST /mc/clear` 返回 `400 INVALID`；CLI `clear --min 4,10,4 --max 7,12,7 --confirm` 操作终态 `done`、`writtenCells=18`，回读 18 格全部 air，`/mc/instances` 列表在清场前后完全一致（不创建/修改实例记录）。
+- 远端自动临时区块：在未手工加载的远端 `[-2036,30,-2036]..[-2034,31,-2034]` 提交带 `snapshot:true` 的 2×1×2 计划，施工前 `inspect` 为 `UNLOADED`；Addon 临时租约完成异步快照与写入，任务 `done`、`blocksWritten=4`、实例 `complete`/`confirmedCells=4`/`snapshot.complete`；终态后轮询 `inspect` 回到 `UNLOADED`，确认租约释放。该轮仍保留控制台 fixture tickingarea 仅用于近点回读，远端计划未依赖人工加载。
+- 兼容回归：ProgramV1 构建/回读/幂等/冲突/越界/取消/重连、远端 ProgramV1 自动加载与释放、`minecraft:sand` 策略拒绝、CLI 重连后构建均继续通过。尚未覆盖：四塔城堡 57×57×42/15,009 格与 155,952 格清场实机、动态属性容量边界、特殊方块/告示牌/容器 NBT 恢复拒绝实机、客户端外观与交互。
+
+
+**M5.5 大任务隔离 BDS 验收（2026-12-29，`--mode integration --large --sudo-netns --json --script-timeout-ms 300000`）**
+
+- **负载来源声明**：仓库内未找到原四塔城堡可复现建筑输入，本轮使用 `tools/bedrock-smoke/m5.ts` 中明确标注为**合成负载**的城堡规模计划（`createSyntheticCastleLoad`）：57×57×42、跨 20 个水平区块、恰好 15,009 格、5 种稳定材质（stone/cobblestone/stone_bricks/oak_planks/glass）、确定性门洞/窗洞/墙洞形成 VOID 空隙、8 个 BuildPlan 批次、`full` 验证。**不是原四塔城堡，不冒充原城堡验收**；原城堡 TS 与 `preview` 外观一致性仍未验证。
+- BDS `Version: 1.26.70.3`、`Quit correctly`、`stillRunning=false`、`cleanup=removed`、`promiseRejections=[]`；53 项检查全部通过（新增 `instance-force-clear-rejections` 拒绝路径检查）；正式行为包字节数随源码版本变化。
+- **57×57×42 默认无快照施工**（远端独立区域，初始 `inspect` 为 `UNLOADED`，无人工常加载区）：
+  - 局部编译 8.9 ms、8 批次上传 518 ms、提交到 `done` 1.59 s（`--plan-batch-mode hybrid`/`order:'chunk'` 默认、`4096/64` 预算；含异步归属基线、临时区块租约、写入与逐格回读；旧逐盒基线约 6.06 s）。
+  - SDK `stats={blocksWritten:15009, fillCalls:153, retries:0, ticks:4, mergedBoxes:955, verification:{requested:'full', applied:'full', checkedCells:15009, failedCells:0}}`；`job.timings`：`batchValidateMs=70`, `admissionMs=58`, `chunksMs=132`, `baselineMs=594`/`baselineTicks=8`, `writeMs=254`（内含 `periodicFlushMs=167`、`hookMs=5`、`hookCalls=963`）, `finalFlushMs=40`, `completeMs=38`, `flushCount=4`, `totalMs=1518`；任务终态 `done`。
+  - 实例 `status=complete`、`recorded={boxes:963, cells:15009, confirmedCells:15009, unverifiedCells:0, unknownCells:0}`、`baseline={state:'complete', sameCells:3}`、`snapshot={requested:false, state:'none'}`、`storage={recordBytes:36444, totalBytes:47835, maxTotalBytes:1000000}`。
+  - 施工前预置 3 格与目标同材质的 `stone` 与 2 格 VOID `gold_block` 哨兵；施工后移除区域租约等待 `inspect` 回到 `UNLOADED` 成功；添加临时只读 tickingarea 后按 336 个 ≤512 格盒（并发 8）全量回读 136,458 格包围盒，15,009 个计划格全部匹配、0 不匹配，2 个哨兵保持 `gold_block`（回读 2.15 秒）。
+- **玩家修改 + BDS 重启重载**：
+  - 在计划内 1 格写入 `minecraft:gold_block` 模拟玩家修改；移除临时只读区等待 `UNLOADED`，正常 `stop` 后在同一临时新世界重启 BDS，Addon 重新连接耗时 2.72 秒；`GET /mc/instances/:id` 从动态属性恢复完整记录：`status=complete`、`recorded.cells=15009`、`confirmedCells=15009`、`baseline={state:'complete', sameCells:3}`、`snapshot.state='none'`、持久化存储仍为 36,444 字节；无快照 `restore` 仍返回 `400 INVALID`。
+  - 拆除（重载后）：请求到终态 2.19 秒，`phase=done`、`progress.ticks=36`、`result={writtenCells:15005, skippedCells:4, skippedByReason:{preexisting-same:3, modified:1, preexisting-unknown:0,...}, remainingCells:0}`；逐格回读 15,009 格全部符合：15,005 个新增格变 `minecraft:air`，3 个施工前同材质 `stone` 保留，玩家修改格保持 `gold_block`，2 个 VOID 哨兵保持 `gold_block`；`0` 不匹配，租约释放后重新 `UNLOADED`。
+- **15,009 格完整快照恢复**：在拆除后的已知状态上再次提交同规模合成计划并请求 `snapshot:true`；快照完整覆盖 15,009 格，施工记录 `recordBytes=272964, totalBytes=286332`（默认 1,000,000 预算内），`baseline.state='none'`；提交到 `done` 3.06 秒（含完整快照逐格读取）；`restore` 5.34 秒（含 36 ticks），结果 `writtenCells=15006, alreadyCells=3, status=restored`；逐格回读 15,009 个计划格 + 2 个哨兵全部恢复为原状态（`0` 不匹配），实例 `snapshot.state='none'`（已消费）。
+- **独立授权 155,952 格快速清场**：另选远端 `[-1016,10,-1024]..[-959,58,-967]`（57×57×48=155,952 格、20 个水平区块、初始 `UNLOADED`）；`POST /mc/clear {box, confirm:true, operationId}` 使用快速分块路径，操作终态 `done`，`result={mode:'fast-chunked', totalCells:155952, writtenCells:155952, fillCalls:20, ticks:6, readCells:0, verifiedCells:0}`，提交到终态 493 ms（含客户端轮询）；相同 operationId 重放幂等返回同一结果；两个边界外地标 `minecraft:gold_block` 保持；回读清场盒全部 155,952 格均为 `minecraft:air`、0 非空气（回读 2.11 秒）；清场前后 `/mc/instances` ID 列表完全一致。
+- **权限与安全回归**：新增保护盒 `[-8,10,-8]..[-6,12,-6]`：旧 ProgramV1 `POST /mc/build` 声明范围相交返回 `403 FORBIDDEN`，`POST /mc/clear` 相交保护盒返回 `403 FORBIDDEN`；默认无快照拆除不再全跳过也不误删施工前同材质方块（baseline sameCells=3 均跳过，其他 15,005 格实际移除）；玩家修改格跳过并报告；无快照恢复仍拒绝。
+- **同材质确认覆盖专项回归（独立于不同材质覆盖用例，保留原不同材质 `instance-overwrite-transfer`/`instance-demolish-cli`）**：区域 `[12,18,12]..[14,19,14]` 中 3 个计划格含 1 个施工前已存在的 `stone`、2 个新增 `stone` 与 1 个 VOID `gold_block` 哨兵。A 建造后记录 `baseline.sameCells=1`、`recorded.cells=3`；B 以相同材质 `confirmOverwrite:true` 覆盖后，B `baseline.sameCells=3`，A 仍保留 `recorded.cells=3`（不丢失原实例对新增格的归属，也不碰施工前同材质块）。B 拆除结果为 `writtenCells=0, skippedByReason.preexisting-same=3`，全部 3 格仍为 `stone`、哨兵保留；随后把 A 的一格改为 `gold_block` 模拟玩家修改，A 拆除结果 `writtenCells=1, skippedByReason={preexisting-same:1, modified:1}`，回读：施工前同材质 `stone` 保留、新增格变 `air`、玩家修改格保持 `gold_block`、哨兵保留。
+- **本轮发现并修复的问题**：
+  1. 首轮大任务中控制器按每次 `onBoxWritten` 重写整份动态属性记录，15,009 格/1,040 次填充造成约 103 秒总耗时与反复大记录写入；改为内存缓冲批量 `recordBatch`（当前 2048 格/16 tick 检查点）、终态/取消/失败同步刷新，并配合空间索引、状态解析缓存、去深拷贝与 `order:'chunk'`/`batchMode:'hybrid'`/原生 `containsBlock` 全量验证后，同一任务提交到 `done` 为 1.59 秒（`fillCalls=153`, `ticks=4`）。Addon 控制器实例操作默认 tick 预算为读 2048/写 512/调用 32（清场 155,952 格仍为 305 ticks 约 15.5 秒，可经 `bewrightInstanceLimits` 调整）。
+  2. 默认无快照施工原先无法区分“新增同材质块”和“施工前已有同材质块”，可能误删后者或用全跳过规避；新增紧凑写入前归属基线（`captureBaseline`），施工前已有目标状态的格默认跳过并报告 `preexisting-same`，新增格正常移除，缺少基线的旧记录在 `requirePriorBaseline` 下安全跳过 `preexisting-unknown`。
+  3. 旧 `ProgramV1` 写入路径未检查 `bewrightProtectedAreas`（可绕过保护盒）；已在创建任务前对声明世界范围检查保护盒并返回 `FORBIDDEN`，BDS 与单测均覆盖。
+  4. 真实 BDS 默认方块 states（如 `stone_type`）与计划空 states 不一致导致拆除/恢复将可匹配格误判 `modified`；已在 Bedrock 适配器/实例记录中通过 `resolveState` 归一化。
+  5. 同材质确认覆盖曾因新实例基线把已有同材质格视为 `preexisting-same`、同时旧归属被无条件裁剪，导致原实例真正新增格无人可拆；现改为按新写入前的实际状态判断：同材质 no-op 格保留旧实例所有权且新实例基线不认领，不同材质/玩家改动后被实际改写的格才裁剪转移；已补充 C 核心与控制器单测、独立隔离 BDS 同材质覆盖回归，并保留不同材质覆盖用例。
+  6. 清场原按 512 格小片逐层写 155,952 格需 305 ticks/约 15.5 秒；新增 16×16 区块列/≤32,768 格分块原生填充、air permutation 缓存与每 tick `maxClearCellsPerTick=32,768` 预算后，155,952 格降至 20 次调用/6 ticks/493 ms，489,552 格整盒强拆为 42 次调用/18 ticks/约1.56 秒；细节见下文“快速强制清场”小节。
+- **仍未验证/范围限制**：原四塔城堡真实输入与 `preview` 对照；客户端外观/交互；动态属性真实硬上限（本轮最大单实例 272,964 字节、总占用约 286,332 字节，默认预算 1,000,000 未触发上限）；特殊方块/告示牌/容器 NBT 恢复拒绝实机；ProgramV1 仍不写实例记录；红石/物理/实体等动态行为不在验收范围。
+
+**M5.5 性能优化与绯云城原模型端到端对照（2026-12-29，隔离 BDS `1.26.70.3`，临时新世界，`--mode integration --citadel --sudo-netns --json --script-timeout-ms 300000`）**
+
+- **对象与安全边界**：使用仓库现成 `buildings/vermilion-citadel` 原模型，`origin=32,-60,-100`，两批在线计划共 37,881 格（plan palette 与 7,099 个区块裁剪原始盒、full 验证、无快照）；只在隔离 netns 的全新临时世界中运行，未操作任何现有服务器、世界或部署。`--citadel` 把隔离 bounds 放宽到 `[-2048,-64,-2048]..[160,100,64]` 以容纳负 Y 坐标，并新增 `citadel-build`/`citadel-readback`/`citadel-demolish`/`citadel-demolish-readback` 及通用 `instance-force-clear-rejections` 检查；整轮 50 项检查全部通过、BDS `Quit correctly`、`cleanup=removed`、`promiseRejections=[]`。
+- **优化前（同一隔离工具、旧 Addon 默认 `layer`/`boxes` + `512/16` 预算）**：提交到 `done` 64.71 s（Addon `totalMs=64.50 s`），`fillCalls=7148`、`ticks=450`、`mergedBoxes=7099`、`verification={requested:'full',applied:'full',checkedCells:37881,failedCells:0}`；`writeMs=56.99 s`，其中 113 次周期 `recordBatch` 落盘 `flushMs=36.22 s`（`maxBufferedCells=1988`），`baselineMs=3.67 s`（74 ticks，512 reads/tick），`chunksMs=0.11 s`。忠实复现反馈的 7k 盒/450 ticks 卡顿；主因是每次写入/短检查点全量重写持久化记录、`recordBatch` 逐次全扫计划/旧条目与 JSON 深拷贝、逐写状态解析及 `getComponents` 基线读取。
+- **优化后（当前默认 `order:'chunk'` + `batchMode:'hybrid'` + `planLimits=4096/64/8` + `instanceLimits=2048/512/32`，`full` 验证）**：
+  - **本地生成与计划编译**：`planCompileMs=500.7 ms`（`bun --conditions=bewright-src src/cli/index.ts plan vermilion-citadel --origin 32,-60,-100 --dry-run --output ... --json`，含进程启动、模型生成、两批计划编译与写盘；不启动 BDS）。
+  - **HTTP 传输与服务端校验/准入**：`uploadElapsedMs=1777.5 ms`；其中 manifest POST 28.8 ms、batch#0 POST 423.9 ms、batch#1 POST 1324.8 ms。Addon 侧 `batchValidateMs=620 ms`（两批解析/摘要/字节与格数校验；复用一次 canonical 摘要避免重复序列化）与 `admissionMs=1005 ms`（`combinePlacementPlans` + `beginBuild` 准入；含计划空间哈希重叠检查、冲突/容量/策略检查、状态解析；发生在最后一批请求内，和 `batchValidateMs` 不重叠但均与 `uploadElapsedMs` 重叠）。扣除以上两项后，HTTP/CLI 桥转发/BDS tick 调度与响应的剩余为约 153 ms（由总上传时间减去 Addon 实测处理时间推得，非单独计时）。
+  - **区块加载**：租约 1 次覆盖 42 个水平区块列（6×7，`origin/worldBounds` 计算）；`chunksMs=107 ms`（含 `tickingarea` 创建与 ready 等待），SDK `retries=0`。
+  - **施工前读取**：`baselineMs=1619 ms`、`baselineTicks=19`（37,881 格按 `maxReadsPerTick=2048` 读取，`baseline.sameCells=0`；已跳过每格特殊组件枚举）；该墙钟含 19 个游戏 tick 调度等待，不是纯 CPU 时间。
+  - **SDK 写入与验证 + 记账/落盘（重叠口径）**：`writeMs=2783 ms`（`host.startPlacement` 调用到 placement promise 结算的墙钟，`stats.ticks=11`、`fillCalls=692`、`mergedBoxes=7099`、`full` 检查 37,881 格 0 失败、`retries=0`；`fillCalls=692 < mergedBoxes=7099` 证明实际使用 hybrid/`ListBlockVolume` 合并，若退回逐盒会 ≥7099 次）。该窗口内实测包含：`hookMs=22 ms`（7,100 次逐盒 `onBoxWritten` 回调；其中 1 次因单 tick `blocksPerTick=4096` 预算边界拆分，`hookCalls=instance.recorded.boxes=7100`；全部格在 `recordBatch` 中验证被计划覆盖且互不重叠，`recorded.cells=37881/confirmedCells=37881`），以及 `periodicFlushMs=1960 ms`（写入窗口中 10 次周期 `recordBatch` 同步落盘累计，和 `writeMs` 重叠）。由 `writeMs - hookMs - periodicFlushMs` 得到的约 801 ms 为 SDK 预检/原生 `fillBlocks`/`containsBlock` 全量验证与 11 个 tick 调度等待的混合残差，不能进一步无插桩拆分为纯 CPU；`maxBlocksPerHookTick=4096`、`maxCallsPerHookTick=64`。
+  - **写后终态落盘**：`finalFlushMs=203 ms`（最后一批待写记录）+ `completeMs=225 ms`（`complete` 状态/统计保存）；`flushMs=2163 ms` 为全部 11 次 `recordBatch` 同步落盘累计（与上述周期/终态部分对应，`flushCount=11`、`maxBufferedCells=4096`），落盘仍占 Addon 侧较大份额，但已从旧实现 36.2 s/113 次降到约 2.1 s/11 次。
+  - **端到端**：从提交计划 HTTP 到 `job=done`（含上传、区块租约、基线、写入/验证、记账落盘与客户端 150 ms 轮询粒度）`jobElapsedMs=6804.6 ms`（Addon `totalMs=6678 ms` + 轮询/响应传输差约 127 ms）；加上本地生成/编译 500.7 ms，本地生成到终态约 `7.31 s`（`endToEndMs=7305.3 ms`）；Addon 从计划任务创建到终态 `totalMs=6.68 s`。终态实例 `status=complete`、`recorded={boxes:7100,cells:37881,confirmedCells:37881}`、`baseline.complete/sameCells=0`、`snapshot.none`、`storage={recordBytes:210152,totalBytes:221521,maxTotalBytes:1000000}`。
+  - **独立世界回读**：施工后独立添加只读 tickingarea，1152 个 ≤512 格 `inspect` 请求（并发 8）回读整个 577,600 格包围盒，37,881 个计划格全部匹配、0 不匹配，耗时 8.69 s（不计入构建端到端）。
+  - **精准拆除与回读（历史轮次，本小节构建性能同轮）**：默认 `POST /mc/instances/:id/demolish` 曾实测 10.39 s/178 ticks、`writtenCells=37881`；本轮 `--citadel` 的 `citadel-demolish` 检查改为验证显式整盒强拆（见下方“快速强制清场”），默认精准拆除仍由 `--large` 合成城堡重载拆除（15,005 格跳过 3 同材质+1 玩家修改）与新增单测覆盖。
+- **口径与剩余主因**：以上重叠关系已逐项标明；`baselineMs`/`writeMs` 都包含游戏 tick 等待，不把墙钟当纯 CPU。写入端到端已低于 10 s（`jobElapsedMs=6.80 s`，含本地生成 7.31 s）；剩余主要 Addon 侧耗时是持久化（`periodicFlushMs 1.96 s` 与 `finalFlushMs+completeMs 0.43 s`；动态属性按 generation 全分片写入/清理），其次为施工前基线读取（1.62 s/19 ticks，可用 `bewrightInstanceLimits` 继续调高但会增加单 tick 读取量）和准入（1.01 s，含重复准备与冲突检查）；保守模式仍可通过 `--plan-limits '{"blocksPerTick":512,"callsPerTick":16,"stepsPerTick":8}' --plan-order layer --plan-batch-mode boxes` 回退旧逐盒低预算行为。
+
+
+**M5.5 快速强制清场与整盒强拆隔离 BDS 验收（2026-12-29，当前工作区）**
+
+- **实现要点**：`clear --confirm` 与 `demolish <id> --force-clear --confirm` 共用快速路径：`planFastClearBoxes` 按 16×16 水平区块列切片并限制单盒 `≤32,768` 格（高柱沿 Y slab 再切）；Bedrock 适配器缓存规范状态 `BlockPermutation`（air 仅解析一次），每个体积块一次原生 `fillBlocks`，不逐格 `readBlock/getBlock`、不逐格验证；默认每 tick `maxClearCellsPerTick=32,768` 且受 `maxWriteCallsPerTick` 限制，超出剩余预算的整块推迟下一 tick 而非拆成小片。默认精准 `demolish` 路径未改；强拆/清场要求独立 `permissions.clear`（默认关闭）与显式确认，执行 bounds/heightRange/保护盒/`maxClearCells` 检查并拒绝活动构建、活动操作与其他实例记录重叠；成功后强拆实例置 `demolished`、清空记录与消费快照，取消/失败恢复状态并保留归属；控制器对相同 `operationId`+相同请求幂等 replay，终态释放区块租约。
+- **155,952 格快速 `clear --confirm`（`--large`）**：`[-1016,10,-1024)..[-959,58,-967)`，20 个水平区块列、20 次原生 fill 调用、6 ticks、提交到终态 493 ms；`readCells=0`, `verifiedCells=0`, `filledCells/writtenCells=155952`；清理前后 `/mc/instances` 不变；清场盒外两个 `gold_block` 边界地标保留；独立全量回读（384 个 ≤512 格 inspect 盒）155,952 格全部 `air`、0 非空气（回读 2.11 s）；同 `operationId` 再次 POST 返回同一结果（幂等）。旧慢速路径同规模曾为 305 ticks / 2549 calls / 约15.5 s。
+- **489,552 格绯云城整盒强拆（`--citadel`，CLI）**：实例实际写入半开 bounds `[33,-60,-99)..[126,-4,-5)`=489,552 格（注意大于计划写入的 37,881 格）。先在该包围盒内一个 VOID 额外格放置 `gold_block`，并在包围盒外五处（min 各轴 -1 / max 各轴外）放置 `gold_block` 边界哨兵；执行 `bewright demolish <id> --force-clear --confirm --operation-id m55c-force-citadel-fast --json`：
+  - CLI stderr 明确警告“会删除包围盒内不属于该实例的额外内容且不可恢复；需要独立 clear 权限”；退出码 0；相同命令重放同 operationId 幂等返回同一 `force-clear` 结果。
+  - 终态 `phase=done`, `kind=force-clear`, `result={mode:'force-clear', box:[33,-60,-99)..[126,-4,-5), totalCells:489552, writtenCells:489552, fillCalls:42, ticks:18, status:'demolished', remainingCells:0, readCells:0, verifiedCells:0, warning:...}`；提交到终态 1.56 s（含 CLI 启动与轮询）；42 次调用来自 6×7=42 个水平区块列，单盒最大体积 16×16×56=14,336 格 ≤32,768。
+  - 实例查询：`status='demolished'`、`recorded={boxes:0,cells:0,...}`、`lastOperation={kind:'force-clear',outcome:'done'}`；操作结束后探测中心区块恢复 `UNLOADED`，确认临时区块租约释放。
+  - 独立全量回读扩展盒 `[32,-60,-100)..[127,-3,-4)`：1026 个 ≤512 格 inspect 请求返回 519,840 格；实例 bounds 内 489,552 格全部为 `air`（含先前额外放置的 VOID `gold_block`），0 不匹配；盒外 5 个边界哨兵全部保持 `gold_block`；回读耗时 7.65 s（不计入强拆耗时）。
+- **拒绝路径（隔离 BDS + 单测/集成）**：
+  - BDS 小实例夹具：`POST /mc/instances/:id/demolish {forceClear:true}`（缺 confirm）→ `400 INVALID`；带 `replacement` → `400 INVALID`；包围盒内含另一实例（空心边框实例的 VOID 中心由另一实例占用）→ `409 CONFLICT`；对该盒执行 `/mc/clear` → `409 CONFLICT`；第二实例方块仍为 `dirt`、目标实例仍 `complete`。
+  - BDS 已有：`clear` 缺 confirm → `400 INVALID`；保护区 clear → `403 FORBIDDEN`。单测/集成另覆盖：`clear` 权限默认关闭拒绝强拆与 clear（`403`）；越界/高度/保护盒/`maxClearCells` 超限拒绝；活动构建/活动操作重叠拒绝；取消与失败保留部分结果、释放租约、恢复强拆前实例状态并允许重试；相同 operationId 重放幂等、不同请求 `CONFLICT`；旧默认精准拆除（跳过 modified/同材质/未确认归属并保留哨兵）仍通过 `--large` 与单测。
+- **BDS 结果**：`--large` 53/53 项检查通过（`ok=true`，`Quit correctly`，无 Promise rejection）；`--citadel` 50/50 项检查通过（`ok=true`，`Quit correctly`，无 Promise rejection）。

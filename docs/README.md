@@ -17,6 +17,8 @@ Agent 从根目录 [AGENTS.md](../AGENTS.md) 开始，再按任务读取。本�
 | [源码打包](cli.md#bewright-pack---layout-file) | 怎样把多建筑地图交给别人继续编辑和重建？ |
 | [执行流程](agent-workflows.md) | 如何准备环境、生成、观察、交付，以及失败后先查哪里？ |
 | [Agent 连接桥实操](connect.md) | 不用 MCP，用 Bun fetch 做只读 inspect、人工确认后 build、有界查询/取消与回读的流程是什么？ |
+| [BuildPlan 与在线施工计划](build-plan.md) | 本地 TS 生成如何编译为批次计划、策略/预算校验、Addon 生命周期接入点是什么？ |
+| [Addon 实例管理核心](addon-instances.md) | 施工实例如何分片持久化、冲突覆盖、精准拆除、完整快照恢复与独立授权清场？ |
 | [分步迷宫示例](../examples/procedural-maze/README.md) | 怎样用 `defineSteppedBuilding` 写同一份供 CLI 与 MC 使用的分步建筑，并读取入口/出口锚点？ |
 | [游戏验收](game-acceptance.md) | 怎样记录实际加载、外观和通行结果？ |
 
@@ -42,7 +44,7 @@ Agent 从根目录 [AGENTS.md](../AGENTS.md) 开始，再按任务读取。本�
 | [多包边界与存档迁移记录](world-io-refactor.md) | TypeScript 多包边界、建筑与地图交互、存档迁移历史与验收口径 |
 | [TODO](todo.md) | 已确认的框架缺陷、检查覆盖缺口与修复验收要求是什么？ |
 
-`@bewright/*` SDK 包当前只通过仓库工作区与本地 tarball 验证，**尚未发布、未线上部署**；M1-M5 已本地交付，M5 由外部 Addon 与 CLI connect 层接入 `server-net`，SDK 包不依赖网络；未验客户端或远端 WSS。验收记录见[路线图](bedrock-runtime-plan.md)与[隔离 BDS smoke 验证](bedrock-smoke.md)。
+`@bewright/*` SDK 包当前只通过仓库工作区与本地 tarball 验证，**尚未发布、未线上部署**；M1-M5.5 已本地交付，M5/M5.5 由外部 Addon 与 CLI connect 层接入 `server-net`，SDK 包不依赖网络；M5.5 合成城堡规模大任务已隔离 BDS 验收（原四塔输入与客户端未验）。验收记录见[路线图](bedrock-runtime-plan.md)与[隔离 BDS smoke 验证](bedrock-smoke.md)。
 
 ## 文档维护规则
 

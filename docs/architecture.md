@@ -9,6 +9,9 @@ packages/                     工作区包（core / blocks / authoring / runtime
 │   ├── structure.ts          16³ Chunk、Uint16 索引、全局 Palette、fill/set/get/paste/inspect
 │   ├── components.ts         有序图层与 replace() 局部替换
 │   ├── placement-plan.ts     compilePlacementPlan：按状态合并的 v1 长方体放置计划
+│   ├── build-plan.ts         BuildPlan 契约、编译/批次/摘要校验与批次还原
+│   ├── block-policy.ts       可配置方块策略（默认/旧白名单/扩展与状态限制）
+│   ├── sha256.ts             可移植 SHA-256 / UTF-8 / canonical JSON
 │   ├── layout.ts             composeLayout：实例叠放、优先级、归属与显式空气
 │   └── transform.ts          纯几何变换与坐标映射
 ├── blocks/src/               固定版本方块数据
@@ -54,7 +57,7 @@ packages/                     工作区包（core / blocks / authoring / runtime
 
 src/                          工具本体与兼容入口（可独立发布）
 ├── index.ts                  公共聚合入口，另有 core/blocks/authoring 等公开子路径
-├── connect/                  本机 /mc/ HTTP/WebSocket 连接桥（仅外部 CLI/Addon 层）
+├── connect/                  本机 /mc/ HTTP/WebSocket 连接桥与 BuildPlan 客户端（仅外部 CLI/Addon 层）
 ├── core/                     转导 @bewright/core（旧 bewright/core 子路径继续可用）
 ├── blocks/                   转导 @bewright/blocks（旧 bewright/blocks 子路径继续可用）
 ├── structure/                转导 @bewright/structure（bewright/structure 公共子路径）
