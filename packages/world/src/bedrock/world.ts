@@ -79,10 +79,6 @@ export type WorldPlacementResult = {
   verification?: DirectAnalysis;
 };
 
-export function defaultWorldWriterBinary() {
-  return 'in-process';
-}
-
 async function requireFile(path: string, label: string) {
   const info = await stat(path).catch(() => undefined);
   if (!info?.isFile()) throw new Error(`${label} not found: ${path}`);

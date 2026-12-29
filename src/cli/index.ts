@@ -32,6 +32,7 @@ const COMMANDS: Record<string, CommandSpec> = {
   diff: { load: () => import('./commands/deployment.js'), run: 'diffCommand', help: 'DIFF_HELP' },
   inspect: { load: () => import('./commands/inspect.js'), run: 'inspectCommand', help: 'INSPECT_HELP' },
   edit: { load: () => import('./commands/edit.js'), run: 'editCommand', help: 'EDIT_HELP' },
+  world: { load: () => import('./commands/world.js'), run: 'worldCommand', help: 'WORLD_HELP' },
   pack: { load: () => import('./commands/pack.js'), run: 'packCommand', help: 'PACK_HELP' },
   blocks: { load: () => import('./commands/blocks.js'), run: 'blocksCommand', help: 'BLOCKS_HELP' },
   registry: { load: () => import('./commands/registry.js'), run: 'registryCommand', help: 'REGISTRY_HELP' },
@@ -54,6 +55,7 @@ Usage: bewright <command> [options]
   diff      compare current sources with a registered Bedrock save
   inspect   read-only region extraction and preview of an existing Bedrock world
   edit      checked local edit from a read-only world into a brand-new copy
+  world     unified offline Bedrock commands (inspect/extract/place/edit/create)
   pack      create an editable layout and building source .zip
   blocks    search the pinned Bedrock block registry
   registry  regenerate or verify the generated registry data

@@ -2,7 +2,6 @@ export {
   analyzeDirectStructureInWorld,
   backupWorld,
   countMcstructureCells,
-  defaultWorldWriterBinary,
   directStructureStream,
   encodeDirectStructure,
   nextWorldBackupPath,
@@ -64,3 +63,33 @@ export {
   deploymentStateKey,
 } from './model-diff.js';
 export type { DirectAnalysis as WorldDirectAnalysis } from './write.js';
+export {
+  BedrockArea,
+  BedrockPatch,
+  BedrockWorld,
+  captureSourceIdentity,
+  exclusive,
+  ExtractedAsset,
+  openBedrock,
+  overlay,
+  saveTemplate,
+} from './session.js';
+export type {
+  BedrockBlocker,
+  BedrockBlockerCode,
+  BedrockChangeSample,
+  BedrockOperation,
+  BedrockPlan,
+  BedrockPlanStats,
+  BedrockWriteCopyResult,
+  ChunkCoverage,
+  ExclusiveOperation,
+  ExclusiveOptions,
+  ExtractOptions,
+  OverlayOperation,
+  PatchEntry,
+  PlaceAssetOptions,
+  PlacedAsset,
+  SaveTemplateOptions,
+  SourceIdentity,
+} from './session.js';

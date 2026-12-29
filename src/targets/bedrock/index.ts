@@ -24,7 +24,6 @@ export type {
   RegionInspectionReport,
 } from './region.js';
 export {
-  defaultWorldWriterBinary,
   validateWorldDirectory,
   backupWorld,
   encodeDirectStructure,
@@ -36,3 +35,33 @@ export {
 export type { DirectStructureStream, WorldPlacement, WorldPlacementResult } from './world.js';
 export { minecraftRunning, defaultMinecraftWorldsDir, createBedrockWorld } from './create.js';
 export type { NewWorldOptions, CreatedWorld } from './create.js';
+export {
+  BedrockArea,
+  BedrockPatch,
+  BedrockWorld,
+  captureSourceIdentity,
+  exclusive,
+  ExtractedAsset,
+  openBedrock,
+  overlay,
+  saveTemplate,
+} from '@bewright/world/bedrock';
+export type {
+  BedrockBlocker,
+  BedrockBlockerCode,
+  BedrockChangeSample,
+  BedrockOperation,
+  BedrockPlan,
+  BedrockPlanStats,
+  BedrockWriteCopyResult,
+  ChunkCoverage,
+  ExclusiveOperation,
+  ExclusiveOptions,
+  ExtractOptions,
+  OverlayOperation,
+  PatchEntry,
+  PlaceAssetOptions,
+  PlacedAsset,
+  SaveTemplateOptions,
+  SourceIdentity,
+} from '@bewright/world/bedrock';

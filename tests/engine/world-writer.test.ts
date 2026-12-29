@@ -5,7 +5,6 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import {
   backupWorld,
-  defaultWorldWriterBinary,
   directStructureStream,
   encodeDirectStructure,
   placeStructureInWorld,
@@ -36,7 +35,7 @@ test('world writer rejects an invalid unaligned structure before creating a back
     const structure = join(parent, 'sample.mcstructure');
     await writeFile(structure, 'fixture');
     await assert.rejects(
-      () => placeStructureInWorld({ world, structure, position: [1, 64, 0], binary: defaultWorldWriterBinary() }),
+      () => placeStructureInWorld({ world, structure, position: [1, 64, 0] }),
       /Invalid mcstructure|mcstructure NBT/i,
     );
     const entries = await import('node:fs/promises').then(fs => fs.readdir(parent));

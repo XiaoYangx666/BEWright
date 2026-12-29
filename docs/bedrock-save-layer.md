@@ -39,9 +39,10 @@
 - 副本局部修改：`planLocalEdit`/`applyLocalEdit`/`applyModelCopy` 保留原有预期值、保护区、新副本独占创建、失败清理、源目录不变、回读和幂等语义；`preservationInfo` 直接读取 `level.dat` 摘要与 `~local_player`/`player_*` 键。
 - 新世界：`createBedrockWorld` 生成与旧实现相同的 `level.dat`（相同字段/超平坦层）、`levelname.txt`、可选 `blockwright-world.json`，并创建原生 LevelDB 目录。
 
+- 高层会话 API（`@bewright/world/bedrock` 的 `session.ts`）：`openBedrock` → `world.read({ dimension, box })` → `area.edit()` / `area.extract({ air: 'include' | 'skip' })` → `world.plan(patch | overlay | exclusive)` → `plan.writeCopy(output)`，以及 `saveTemplate`、`captureSourceIdentity`；统一 CLI 入口为 `bewright world inspect|extract|place|edit|create`。旧 `defaultWorldWriterBinary` 已移除。
+
 明确省略（当前不使用）：
 
-- `world inspect/extract/place/edit/create` 等计划中的新 CLI 命令和通用世界 API。
 - 在线写服、并发写入协调、自动修复/压实、旧 legacy terrain/legacy subchunk 的解码与写入、任意世界记录编辑。
 - 从世界选区无损重建带实体模板、世界级实体移动、地图/村庄/玩家 NBT 编辑。
 - 旋转/镜像的原始 `.mcstructure` 只保证当前写入路径用到的坐标/朝向状态规则，不扩展到未注册或未知方向状态；未对齐放置按原行为拒绝实体、`block_position_data`、副层、v2 和旋转/镜像。
