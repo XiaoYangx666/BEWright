@@ -457,19 +457,38 @@ export class LightField {
     // Lowest y of each column's top 15-run; below it every cell is darker.
     const runs = new Int32Array(spanX * spanZ);
     const next = new Map<string, Uint8Array>();
-    let cacheKey = '',
-      cacheArr: Uint8Array | undefined;
-    const cell = (x: number, y: number, z: number) => {
-      const key = chunkKey(Math.floor(x / CHUNK), Math.floor(y / CHUNK), Math.floor(z / CHUNK));
-      if (key !== cacheKey) {
-        cacheKey = key;
-        cacheArr = next.get(key);
-        if (!cacheArr) {
-          cacheArr = new Uint8Array(CHUNK ** 3);
-          next.set(key, cacheArr);
-        }
+    // Small fixed-size cache for chunk grids touched by the sky flood. Same-chunk
+    // neighbours then avoid rebuilding chunk keys and repeating map lookups.
+    const CACHE_SIZE = 32,
+      CACHE_MASK = CACHE_SIZE - 1;
+    const cacheCx = new Float64Array(CACHE_SIZE),
+      cacheCy = new Float64Array(CACHE_SIZE),
+      cacheCz = new Float64Array(CACHE_SIZE);
+    const cacheValid = new Uint8Array(CACHE_SIZE);
+    const cacheSky: (Uint8Array | undefined)[] = new Array(CACHE_SIZE);
+    const cacheCost: (Uint8Array | undefined)[] = new Array(CACHE_SIZE);
+    const probeChunk = (cx: number, cy: number, cz: number) => {
+      const slot =
+        ((Math.imul(cx, 73856093) ^ Math.imul(cy, 19349663) ^ Math.imul(cz, 83492791)) >>> 0) & CACHE_MASK;
+      if (!cacheValid[slot] || cacheCx[slot] !== cx || cacheCy[slot] !== cy || cacheCz[slot] !== cz) {
+        const key = chunkKey(cx, cy, cz);
+        cacheValid[slot] = 1;
+        cacheCx[slot] = cx;
+        cacheCy[slot] = cy;
+        cacheCz[slot] = cz;
+        cacheSky[slot] = next.get(key);
+        cacheCost[slot] = this.cost.get(key);
       }
-      return cacheArr;
+      return slot;
+    };
+    const skyForSlot = (slot: number) => {
+      let grid = cacheSky[slot];
+      if (!grid) {
+        grid = new Uint8Array(CHUNK ** 3);
+        cacheSky[slot] = grid;
+        next.set(chunkKey(cacheCx[slot], cacheCy[slot], cacheCz[slot]), grid);
+      }
+      return grid;
     };
     // Pass 1: direct columns, attenuating through water and foliage.
     for (let z = minZ; z <= maxZ; z++)
@@ -528,16 +547,33 @@ export class LightField {
     // contribution so caves and overhangs crossing the window still match a
     // full recompute.
     if (local) {
+      const OLD_CACHE = 8,
+        OLD_MASK = OLD_CACHE - 1;
+      const oldCx = new Float64Array(OLD_CACHE),
+        oldCy = new Float64Array(OLD_CACHE),
+        oldCz = new Float64Array(OLD_CACHE);
+      const oldValid = new Uint8Array(OLD_CACHE);
+      const oldGrids: (Uint8Array | undefined)[] = new Array(OLD_CACHE);
       const oldAt = (x: number, y: number, z: number) => {
         const cx = Math.floor(x / CHUNK), cy = Math.floor(y / CHUNK), cz = Math.floor(z / CHUNK);
-        return this.sky.get(chunkKey(cx, cy, cz))?.[localIndex(x, y, z, cx, cy, cz)] ?? 0;
+        const slot =
+          ((Math.imul(cx, 73856093) ^ Math.imul(cy, 19349663) ^ Math.imul(cz, 83492791)) >>> 0) & OLD_MASK;
+        if (!oldValid[slot] || oldCx[slot] !== cx || oldCy[slot] !== cy || oldCz[slot] !== cz) {
+          oldValid[slot] = 1;
+          oldCx[slot] = cx;
+          oldCy[slot] = cy;
+          oldCz[slot] = cz;
+          oldGrids[slot] = this.sky.get(chunkKey(cx, cy, cz));
+        }
+        return oldGrids[slot]?.[localIndex(x, y, z, cx, cy, cz)] ?? 0;
       };
       const seed = (x: number, y: number, z: number, outside: number) => {
-        const target = outside - Math.max(AIR_COST, this.costAt(x, y, z));
-        if (target <= 0) return;
         const cx = Math.floor(x / CHUNK), cy = Math.floor(y / CHUNK), cz = Math.floor(z / CHUNK);
-        const grid = cell(x, y, z)!;
+        const slot = probeChunk(cx, cy, cz);
         const index = localIndex(x, y, z, cx, cy, cz);
+        const target = outside - Math.max(AIR_COST, cacheCost[slot]?.[index] ?? AIR_COST);
+        if (target <= 0) return;
+        const grid = skyForSlot(slot);
         if (target > grid[index]) {
           grid[index] = target;
           queue.push(x, y, z);
@@ -559,20 +595,30 @@ export class LightField {
     while (queue.size) {
       queue.pop(record);
       const [x, y, z] = record;
-      const level = cell(x, y, z)?.[localIndex(x, y, z, Math.floor(x / CHUNK), Math.floor(y / CHUNK), Math.floor(z / CHUNK))] ?? 0;
+      let cx = Math.floor(x / CHUNK),
+        cy = Math.floor(y / CHUNK),
+        cz = Math.floor(z / CHUNK);
+      let slot = probeChunk(cx, cy, cz);
+      let grid = skyForSlot(slot);
+      let index = localIndex(x, y, z, cx, cy, cz);
+      const level = grid[index];
       if (level <= AIR_COST) continue;
       for (const [dx, dy, dz] of NEIGHBORS) {
         const nx = x + dx,
           ny = y + dy,
           nz = z + dz;
         if (ny < bottomY || (local && (nx < minX || nx > maxX || nz < minZ || nz > maxZ))) continue;
-        const cost = this.costAt(nx, ny, nz);
+        cx = Math.floor(nx / CHUNK);
+        cy = Math.floor(ny / CHUNK);
+        cz = Math.floor(nz / CHUNK);
+        slot = probeChunk(cx, cy, cz);
+        index = localIndex(nx, ny, nz, cx, cy, cz);
+        const cost = cacheCost[slot]?.[index] ?? AIR_COST;
         if (cost >= OPAQUE) continue;
         const target = level - Math.max(AIR_COST, cost);
-        const grid = cell(nx, ny, nz);
-        const index = localIndex(nx, ny, nz, Math.floor(nx / CHUNK), Math.floor(ny / CHUNK), Math.floor(nz / CHUNK));
-        if (target > (grid?.[index] ?? 0)) {
-          grid![index] = target;
+        grid = skyForSlot(slot);
+        if (target > grid[index]) {
+          grid[index] = target;
           queue.push(nx, ny, nz);
         }
       }

@@ -4,7 +4,7 @@ import { assertBox, contains, type Box, type Structure, type Vec3 } from '../../
 import { preparePreview, sliceRegion, type PreviewOptions } from '../../preview/selection.js';
 import { meshDiagnostics, QuadWriter, type MeshData, type QuadMesh, type MeshDiagnostic } from '../../mesh/mesher.js';
 import { sceneMesher } from '../../mesh/scene.js';
-import { meshFingerprint } from '../../mesh/cache.js';
+import { meshConfigFingerprint, meshFingerprint } from '../../mesh/cache.js';
 import { LightField } from '../../mesh/light.js';
 import { materialDefinition, PLACEHOLDER_COLOR, previewStyles } from '../../blocks/materials.js';
 import {
@@ -91,6 +91,9 @@ type SharedPreview = {
   lights: Map<Structure, LightField | null>;
   /** Meshed geometry keyed by content, so camera-only views reuse one mesh. */
   meshes: Map<string, PreparedMesh>;
+  /** These caches live only for one fixed-argument preview command. */
+  summaries: WeakMap<Structure, Map<string, ReturnType<Structure['inspect']>>>;
+  fingerprints: WeakMap<Structure, Map<string, string>>;
   textures?: BedrockTextures;
 };
 
@@ -115,6 +118,8 @@ export const createSharedPreview = (loaded: LoadedBuilding, args: BuildingArgs):
   models: modelSession(loaded.definition, args),
   lights: new Map(),
   meshes: new Map(),
+  summaries: new WeakMap(),
+  fingerprints: new WeakMap(),
 });
 
 export async function preparePreviewJob(
@@ -128,7 +133,9 @@ export async function preparePreviewJob(
 ): Promise<PreparedJob> {
   // The model is built once per distinct source: every declared view without its
   // own `build` draws the same structure, so it is generated a single time.
+  const started = performance.now();
   const built = shared.models.generate(job.build);
+  const builtAt = performance.now();
   const model = built.model;
   const style = { ...previewStyles[cli.styleName as keyof typeof previewStyles], ...job.style };
   const slice = options.slice;
@@ -148,7 +155,11 @@ export async function preparePreviewJob(
     };
     if (slice) sliceRegion(region, slice);
     assertBox(region);
-    summary = world.inspect(region);
+    let summaries = shared.summaries.get(world);
+    if (!summaries) shared.summaries.set(world, (summaries = new Map()));
+    const key = JSON.stringify([world.revision, region.min, region.max]);
+    summary = summaries.get(key) ?? world.inspect(region);
+    summaries.set(key, summary);
     if (!summary.bounds) throw new Error(`Preview "${job.artifactName}" contains no visible blocks`);
     sourceRevision = built.sourceRevision;
   }
@@ -195,10 +206,7 @@ export async function preparePreviewJob(
   else shared.lights.set(world, (light = LightField.compute(world)));
   const lightMs = Math.round(performance.now() - lightStarted);
 
-  // Wall derivation rewrites wall states from neighbour *names*, which it never
-  // changes and the mesher clips to the region, so a mesh depends only on the
-  // content inside its region. Keying on that content makes the camera-only
-  // views of one model share a single mesh — and one set of buffers.
+  const meshStarted = performance.now();
   const title = cli.noTitle ? undefined : (job.title ?? `${loaded.definition.name} / ${job.artifactName}`);
   const legend = cli.noLegend
     ? undefined
@@ -208,11 +216,18 @@ export async function preparePreviewJob(
       });
   const compact =
     !cli.textures &&
-    cli.renderer !== 'browser' &&
-    !cli.noRender &&
-    !cpuFallbackReasons({ title, legend }, cli.background ?? '#eaf0f4').length;
-  const fingerprint = (compact ? 'quad-' : '') + meshFingerprint(world, region, style, light !== null);
+    (cli.noRender ||
+      (cli.renderer !== 'browser' && !cpuFallbackReasons({ title, legend }, cli.background ?? '#eaf0f4').length));
+  // A prepared world is immutable within this command. Camera-only views
+  // can share its full content hash without re-reading every chunk.
+  let fingerprints = shared.fingerprints.get(world);
+  if (!fingerprints) shared.fingerprints.set(world, (fingerprints = new Map()));
+  const config = `${world.revision}:${meshConfigFingerprint(region, style, light !== null)}`;
+  const hash = fingerprints.get(config) ?? meshFingerprint(world, region, style, light !== null);
+  fingerprints.set(config, hash);
+  const fingerprint = (cli.noRender ? 'count-' : compact ? 'quad-' : '') + hash;
   let meshed = shared.meshes.get(fingerprint);
+  const meshReused = !!meshed;
   if (!meshed) {
     if (cli.textures) shared.textures ??= new BedrockTextures(cli.textures);
     const textured = shared.textures ? new TexturedMesh(shared.textures) : undefined;
@@ -232,7 +247,7 @@ export async function preparePreviewJob(
       if (writer ? !data.quads : !data.positions.length && !data.translucentPositions.length) continue;
       const prefix = `memory/meshes/${fingerprint}/${key}`;
       chunkFiles.push(prefix);
-      chunks.set(prefix, writer ? writer.finishMesh() : data);
+      if (!cli.noRender) chunks.set(prefix, writer ? writer.finishMesh() : data);
     }
     meshed = {
       chunkFiles,
@@ -287,6 +302,13 @@ export async function preparePreviewJob(
           markers: scene.markers,
           sourceRevision,
           camera: job.camera,
+          timings: {
+            generateMs: builtAt - started,
+            prepareMs: lightStarted - builtAt,
+            lightMs: meshStarted - lightStarted,
+            meshMs: performance.now() - meshStarted,
+            meshReused,
+          },
         },
         null,
         2,

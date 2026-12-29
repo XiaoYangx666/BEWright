@@ -92,6 +92,10 @@ bun dist/cli/index.js build demo-arch --export            # 需要结构文件�
 
 静态预览默认按视图选择后端。CPU 直接读取内存网格，不启动浏览器。使用资源包纹理、非 ASCII 标题或图例、非 `#RGB` / `#RRGGBB` 背景色的视图会说明原因并使用浏览器。只想检查几何时可以用 `--no-title --no-legend` 隐藏文字，诊断标记仍保留。`--report` 输出的 `.render.json` 中 `device` 表示实际后端。
 
+`--report` 的视图 `.json` 中，`timings` 记录本视图生成模型、准备选区与统计、光照和网格准备耗时（毫秒），`meshReused` 表示是否复用了本次命令中已有的网格。`.render.json` 的 `peakRssMiB` 为所有视图渲染结束时 CLI 进程的内存高水位，不含独立浏览器进程。
+
+从仓库根执行 `bun run build` 后，用 `bun tools/bench-preview.ts examples/demo-arch 3` 启动三次独立的 800×600 CPU 等轴预览，输出各阶段数据、PNG 哈希和端到端耗时中位数。可替换建筑目录或追加 `--light`。基准隐藏标题和图例，自动清理临时产物。
+
 ```powershell
 bun dist/cli/index.js preview demo-arch --name demo-arch
 bun dist/cli/index.js preview demo-arch --renderer cpu --ssaa 2 --report

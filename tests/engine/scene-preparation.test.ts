@@ -68,11 +68,37 @@ test('shared scene computation preserves the previous mesh buffers, including li
   assert.equal(shared.chunk('100,100,100'), null);
 });
 
+test('count-only previews discard geometry and camera changes reuse only matching meshes', async () => {
+  const building = loaded();
+  const shared = createSharedPreview(building, {});
+  const job = { artifactName: 'counts', camera: 'iso' as const };
+  const counts = await preparePreviewJob(building, {}, job, {}, cli, shared);
+  assert.equal(counts.chunks.size, 0);
+  assert.equal(counts.scene, null);
+  const draw = { ...cli, noRender: false };
+  const first = await preparePreviewJob(building, {}, job, {}, draw, shared);
+  assert.ok(first.chunks.size > 0);
+  assert.equal(first.run.quads, counts.run.quads);
+  assert.equal(first.run.chunks, counts.run.chunks);
+  assert.equal(first.run.placeholderCells, counts.run.placeholderCells);
+  const next = await preparePreviewJob(building, {}, { ...job, camera: 'front' }, {}, draw, shared);
+  assert.equal(next.chunks, first.chunks);
+  const unlit = await preparePreviewJob(building, {}, job, {}, { ...draw, light: false }, shared);
+  assert.notEqual(unlit.chunks, first.chunks);
+});
+
 test('static, batch and incremental previews publish identical packed geometry for the same scene', async () => {
   const building = loaded();
   const shared = createSharedPreview(building, {});
   const job = { artifactName: 'scene-consistency', camera: 'iso' as const };
-  const staticScene = await preparePreviewJob(building, {}, job, {}, cli, shared);
+  const staticScene = await preparePreviewJob(
+    building,
+    {},
+    job,
+    {},
+    { ...cli, noRender: false, renderer: 'browser' },
+    shared,
+  );
   let snapshot!: PreviewSnapshot;
   await preparePreviewJob(building, {}, job, {}, cli, shared, (value) => {
     snapshot = value;

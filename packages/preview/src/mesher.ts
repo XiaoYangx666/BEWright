@@ -29,25 +29,22 @@ export type MeshData = {
 export type QuadMesh = { faces: Float32Array };
 export const QUAD_STRIDE = 13;
 
+// One reusable scratch set per JS isolate. Check it out before invoking
+// callbacks so nested mesh calls cannot overwrite a partially merged plane.
+function meshScratch() {
+  return {
+    layerMasks: new Uint16Array(6 * CHUNK ** 3),
+    layerLevels: new Uint8Array(6 * CHUNK ** 3),
+    layerCounts: new Uint16Array(6 * CHUNK),
+    special: new Uint16Array(CHUNK ** 3),
+  };
+}
+let spareScratch: ReturnType<typeof meshScratch> | undefined;
+
 /** Triangle order per face direction, as indices into the (a, b) unit square. */
 const TRIANGLE_POSITIVE: readonly number[] = [0, 1, 2, 0, 2, 3];
 const TRIANGLE_NEGATIVE: readonly number[] = [0, 2, 1, 0, 3, 2];
 
-/**
- * The meshed chunk's origin plus its 3x3x3 neighbourhood of cell arrays. The
- * mask pass only ever reads the meshed chunk or one cell outside it, so this
- * replaces one string-keyed `Structure.getId` per voxel with integer arithmetic.
- */
-function chunkShell(world: Structure, key: string | undefined) {
-  if (key === undefined) return null;
-  const [cx, cy, cz] = key.split(',').map(Number);
-  const cells: (Uint16Array | undefined)[] = new Array(27);
-  for (let dx = -1; dx <= 1; dx++)
-    for (let dy = -1; dy <= 1; dy++)
-      for (let dz = -1; dz <= 1; dz++)
-        cells[(dx + 1) * 9 + (dy + 1) * 3 + (dz + 1)] = world.chunks.get(`${cx + dx},${cy + dy},${cz + dz}`)?.cells;
-  return { x: cx * CHUNK, y: cy * CHUNK, z: cz * CHUNK, cells };
-}
 type PaletteMeshProfile = {
   cube: boolean[];
   opacity: number[];
@@ -62,18 +59,22 @@ function paletteMeshProfile(world: Structure, overrides: Readonly<Record<string,
   const style = colorProfile(overrides);
   const styleKey = JSON.stringify(Object.entries(style).sort(([a], [b]) => a.localeCompare(b)));
   let cached = paletteProfiles.get(world);
-  if (!cached || cached.states.length !== world.palette.length || cached.states.some((state, id) => state !== world.palette[id])) {
+  if (
+    !cached ||
+    cached.states.length !== world.palette.length ||
+    cached.states.some((state, id) => state !== world.palette[id])
+  ) {
     cached = { states: [...world.palette], styles: new Map() };
     paletteProfiles.set(world, cached);
   }
   const prior = cached.styles.get(styleKey);
   if (prior) return prior;
-  const geometryKind = world.palette.map((s) => s ? materialDefinition(kind(s))?.geometry : 'void');
+  const geometryKind = world.palette.map((s) => (s ? materialDefinition(kind(s))?.geometry : 'void'));
   const profile: PaletteMeshProfile = {
     geometryKind: geometryKind.map((geometry) => geometry ?? 'void'),
     cube: world.palette.map(fullCube),
-    opacity: world.palette.map((s) => s ? (materialDefinition(kind(s))?.opacity ?? 1) : 1),
-    emission: world.palette.map((s) => s ? lightEmission(s) : 0),
+    opacity: world.palette.map((s) => (s ? (materialDefinition(kind(s))?.opacity ?? 1) : 1)),
+    emission: world.palette.map((s) => (s ? lightEmission(s) : 0)),
     color: world.palette.map((s) => {
       if (s) validateVisual(s);
       const hex = s ? (style[kind(s)] ?? materialDefinition(kind(s))?.color) : undefined;
@@ -86,7 +87,8 @@ function paletteMeshProfile(world: Structure, overrides: Readonly<Record<string,
     staticGeometry: world.palette.map((s, id) =>
       s && geometryKind[id] !== 'stairs' && geometryKind[id] !== 'fence' && geometryKind[id] !== 'pane'
         ? visualGeometry(s, () => null)
-        : null),
+        : null,
+    ),
   };
   cached.styles.set(styleKey, profile);
   return profile;
@@ -102,8 +104,14 @@ export function mesh(
   compact?: QuadWriter,
 ): MeshData {
   if (compact && textured) throw Error('Compact faces do not carry texture coordinates');
-  const { cube, opacity: opacityCache, emission: emissionCache, color: colorCache, geometryKind, staticGeometry } =
-    paletteMeshProfile(world, overrides);
+  const {
+    cube,
+    opacity: opacityCache,
+    emission: emissionCache,
+    color: colorCache,
+    geometryKind,
+    staticGeometry,
+  } = paletteMeshProfile(world, overrides);
   const diagnostics = new Map<string, MeshDiagnostic>();
   const markerColor = [0, 2, 4].map((i) => {
     const v = parseInt(PLACEHOLDER_COLOR.slice(i + 1, i + 3), 16) / 255;
@@ -121,23 +129,6 @@ export function mesh(
   let quads = 0,
     translucentQuads = 0;
   const get = (p: Vec3) => (region && !contains(region, ...p) ? 0 : world.getId(...p));
-  const shell = chunkShell(world, chunkKey);
-  /** Region-clamped block id without `get`'s array spread or string-keyed lookup. */
-  function idAt(x: number, y: number, z: number): number {
-    if (region && !contains(region, x, y, z)) return 0;
-    if (!shell) return world.getId(x, y, z);
-    const lx = x - shell.x,
-      ly = y - shell.y,
-      lz = z - shell.z;
-    if (lx < -1 || lx > CHUNK || ly < -1 || ly > CHUNK || lz < -1 || lz > CHUNK) return world.getId(x, y, z);
-    // 0 selects the neighbouring chunk on the low side, 2 the high side.
-    const sx = lx < 0 ? 0 : lx >= CHUNK ? 2 : 1;
-    const sy = ly < 0 ? 0 : ly >= CHUNK ? 2 : 1;
-    const sz = lz < 0 ? 0 : lz >= CHUNK ? 2 : 1;
-    const cells = shell.cells[sx * 9 + sy * 3 + sz];
-    if (!cells) return 0;
-    return cells[((lx - (sx - 1) * CHUNK) * CHUNK + ly - (sy - 1) * CHUNK) * CHUNK + lz - (sz - 1) * CHUNK];
-  }
   const linear = (hex: string) =>
     [0, 2, 4].map((i) => {
       const v = parseInt(hex.slice(i + 1, i + 3), 16) / 255;
@@ -204,7 +195,9 @@ export function mesh(
       const j = order[t],
         a = j === 1 || j === 2 ? 1 : 0,
         b = j >= 2 ? 1 : 0;
-      const x = ox + dux * a + dvx * b, y = oy + duy * a + dvy * b, z = oz + duz * a + dvz * b;
+      const x = ox + dux * a + dvx * b,
+        y = oy + duy * a + dvy * b,
+        z = oz + duz * a + dvz * b;
       if (material) {
         const uv: [number, number] = axis === 0 ? [-z * sign, y] : axis === 1 ? [x, z * sign] : [x * sign, y];
         textured!.emit(material, [x, y, z], uv, shade, level, sky);
@@ -220,20 +213,117 @@ export function mesh(
   const target = chunkKey === undefined ? undefined : world.chunks.get(chunkKey);
   const chunks: Iterable<readonly [string, { origin: Vec3; cells: Uint16Array }]> =
     chunkKey === undefined ? world.chunks : target ? [[chunkKey, target]] : [];
-  // The greedy pass clears all exposed rectangles before the next plane.
-  const mask = new Uint16Array(CHUNK * CHUNK),
-    levelMask = new Uint8Array(CHUNK * CHUNK);
-  for (const [key, { origin }] of chunks) {
+  // The greedy pass processes exposed rectangles per direction and layer.
+  // Exposed voxels are bucketed by direction and layer in one chunk scan, so
+  // air cells and empty planes never enter the six-direction mask pass.
+  const scratch = spareScratch ?? meshScratch();
+  spareScratch = undefined;
+  const { layerMasks, layerLevels, layerCounts, special } = scratch;
+  let specialCount = 0;
+  for (const [, { origin, cells }] of chunks) {
     if (region && origin.some((v, i) => v >= region.max[i] || v + CHUNK <= region.min[i])) continue;
-    // An all-air chunk has nothing to merge; skip its 6 x 16 layer scans.
-    const cells = world.chunks.get(key)!.cells;
-    let occupied = false;
-    for (let i = 0; i < cells.length; i++)
-      if (cells[i]) {
-        occupied = true;
-        break;
+    const ox = origin[0],
+      oy = origin[1],
+      oz = origin[2];
+    const cx = ox / CHUNK,
+      cy = oy / CHUNK,
+      cz = oz / CHUNK;
+    const nxNeg = world.chunks.get(`${cx - 1},${cy},${cz}`)?.cells,
+      nxPos = world.chunks.get(`${cx + 1},${cy},${cz}`)?.cells,
+      nyNeg = world.chunks.get(`${cx},${cy - 1},${cz}`)?.cells,
+      nyPos = world.chunks.get(`${cx},${cy + 1},${cz}`)?.cells,
+      nzNeg = world.chunks.get(`${cx},${cy},${cz - 1}`)?.cells,
+      nzPos = world.chunks.get(`${cx},${cy},${cz + 1}`)?.cells;
+    // Region bounds in chunk-local coordinates. Sentinels keep unclipped
+    // axes out of the per-voxel boundary comparisons.
+    const rMinX = region ? region.min[0] - ox : -1,
+      rMaxX = region ? region.max[0] - ox - 1 : CHUNK,
+      rMinY = region ? region.min[1] - oy : -1,
+      rMaxY = region ? region.max[1] - oy - 1 : CHUNK,
+      rMinZ = region ? region.min[2] - oz : -1,
+      rMaxZ = region ? region.max[2] - oz - 1 : CHUNK;
+    let exposedFaces = 0;
+    const expose = (
+      d: number,
+      side: number,
+      layer: number,
+      a: number,
+      b: number,
+      wx: number,
+      wy: number,
+      wz: number,
+      id: number,
+    ) => {
+      const layerIndex = (d * 2 + side) * CHUNK + layer;
+      const offset = layerIndex * CHUNK * CHUNK + b * CHUNK + a;
+      // Faces merge only across equal block and light; the combined
+      // signature packs both channels into one comparison byte.
+      const blockLevel = light ? Math.max(light.at(wx, wy, wz), emissionCache[id]) : 15;
+      const skyLevel = light ? light.skyAt(wx, wy, wz) : 15;
+      layerMasks[offset] = id;
+      layerLevels[offset] = blockLevel * 16 + skyLevel;
+      layerCounts[layerIndex]++;
+      exposedFaces++;
+    };
+    for (let i = 0; i < cells.length; i++) {
+      const id = cells[i];
+      if (!id) continue;
+      const lx = i >> 8,
+        ly = (i >> 4) & 15,
+        lz = i & 15;
+      if (lx < rMinX || lx > rMaxX || ly < rMinY || ly > rMaxY || lz < rMinZ || lz > rMaxZ) continue;
+      const x = ox + lx,
+        y = oy + ly,
+        z = oz + lz;
+      if (!cube[id]) {
+        if (target) special[specialCount] = i;
+        specialCount++;
+        continue;
       }
-    if (!occupied) continue;
+      // -X
+      let other = 0;
+      if (lx !== rMinX) {
+        if (lx > 0) other = cells[i - 256];
+        else if (nxNeg) other = nxNeg[3840 + (i & 255)];
+      }
+      if (!cube[other]) expose(0, 0, lx, ly, lz, x - 1, y, z, id);
+      // +X
+      other = 0;
+      if (lx !== rMaxX) {
+        if (lx < 15) other = cells[i + 256];
+        else if (nxPos) other = nxPos[i & 255];
+      }
+      if (!cube[other]) expose(0, 1, lx, ly, lz, x + 1, y, z, id);
+      // -Y
+      other = 0;
+      if (ly !== rMinY) {
+        if (ly > 0) other = cells[i - 16];
+        else if (nyNeg) other = nyNeg[(lx << 8) + 240 + lz];
+      }
+      if (!cube[other]) expose(1, 0, ly, lz, lx, x, y - 1, z, id);
+      // +Y
+      other = 0;
+      if (ly !== rMaxY) {
+        if (ly < 15) other = cells[i + 16];
+        else if (nyPos) other = nyPos[(lx << 8) + lz];
+      }
+      if (!cube[other]) expose(1, 1, ly, lz, lx, x, y + 1, z, id);
+      // -Z
+      other = 0;
+      if (lz !== rMinZ) {
+        if (lz > 0) other = cells[i - 1];
+        else if (nzNeg) other = nzNeg[(i & 0xfff0) | 15];
+      }
+      if (!cube[other]) expose(2, 0, lz, lx, ly, x, y, z - 1, id);
+      // +Z
+      other = 0;
+      if (lz !== rMaxZ) {
+        if (lz < 15) other = cells[i + 1];
+        else if (nzPos) other = nzPos[i & 0xfff0];
+      }
+      if (!cube[other]) expose(2, 1, lz, lx, ly, x, y, z + 1, id);
+    }
+    if (!exposedFaces) continue;
     for (let d = 0; d < 3; d++) {
       const u = (d + 1) % 3,
         v = (d + 2) % 3;
@@ -247,61 +337,44 @@ export function mesh(
       const vx = v === 0 ? 1 : 0,
         vy = v === 1 ? 1 : 0,
         vz = v === 2 ? 1 : 0;
-      for (const sign of [-1, 1]) {
-        const nx = dx * sign,
-          ny = dy * sign,
-          nz = dz * sign;
+      for (let side = 0; side < 2; side++) {
+        const sign = side === 0 ? -1 : 1;
+        const dirBase = (d * 2 + side) * CHUNK;
         for (let layer = 0; layer < CHUNK; layer++) {
-          const x0 = origin[0] + dx * layer,
-            y0 = origin[1] + dy * layer,
-            z0 = origin[2] + dz * layer;
-          let exposed = 0;
-          for (let b = 0; b < CHUNK; b++) {
-            const bx = x0 + vx * b,
-              by = y0 + vy * b,
-              bz = z0 + vz * b;
-            for (let a = 0; a < CHUNK; a++) {
-              const x = bx + ux * a,
-                y = by + uy * a,
-                z = bz + uz * a;
-              const id = idAt(x, y, z);
-              if (!cube[id]) continue;
-              const wx = x + nx,
-                wy = y + ny,
-                wz = z + nz;
-              if (cube[idAt(wx, wy, wz)]) continue;
-              mask[b * CHUNK + a] = id;
-              // Faces merge only across equal block and light; the combined
-              // signature packs both channels into one comparison byte.
-              const blockLevel = light ? Math.max(light.at(wx, wy, wz), emissionCache[id]) : 15;
-              const skyLevel = light ? light.skyAt(wx, wy, wz) : 15;
-              levelMask[b * CHUNK + a] = blockLevel * 16 + skyLevel;
-              exposed++;
-            }
-          }
-          if (!exposed) continue;
+          const layerIndex = dirBase + layer;
+          if (!layerCounts[layerIndex]) continue;
+          const base = layerIndex * CHUNK * CHUNK;
+          layerCounts[layerIndex] = 0;
           for (let b = 0; b < CHUNK; b++)
             for (let a = 0; a < CHUNK;) {
-              const id = mask[b * CHUNK + a];
+              const id = layerMasks[base + b * CHUNK + a];
               if (!id) {
                 a++;
                 continue;
               }
-              const combined = levelMask[b * CHUNK + a];
+              const combined = layerLevels[base + b * CHUNK + a];
               let w = 1,
                 h = 1;
-              while (a + w < CHUNK && mask[b * CHUNK + a + w] === id && levelMask[b * CHUNK + a + w] === combined) w++;
+              while (
+                a + w < CHUNK &&
+                layerMasks[base + b * CHUNK + a + w] === id &&
+                layerLevels[base + b * CHUNK + a + w] === combined
+              )
+                w++;
               outer: while (b + h < CHUNK) {
                 for (let i = 0; i < w; i++)
-                  if (mask[(b + h) * CHUNK + a + i] !== id || levelMask[(b + h) * CHUNK + a + i] !== combined)
+                  if (
+                    layerMasks[base + (b + h) * CHUNK + a + i] !== id ||
+                    layerLevels[base + (b + h) * CHUNK + a + i] !== combined
+                  )
                     break outer;
                 h++;
               }
               const lift = layer + (sign > 0 ? 1 : 0);
               face(
-                origin[0] + dx * lift + ux * a + vx * b,
-                origin[1] + dy * lift + uy * a + vy * b,
-                origin[2] + dz * lift + uz * a + vz * b,
+                ox + dx * lift + ux * a + vx * b,
+                oy + dy * lift + uy * a + vy * b,
+                oz + dz * lift + uz * a + vz * b,
                 ux * w,
                 uy * w,
                 uz * w,
@@ -316,111 +389,108 @@ export function mesh(
                 Math.floor(combined / 16) / 15,
                 (combined % 16) / 15,
               );
-              for (let j = 0; j < h; j++) mask.fill(0, (b + j) * CHUNK + a, (b + j) * CHUNK + a + w);
+              for (let j = 0; j < h; j++)
+                layerMasks.fill(0, base + (b + j) * CHUNK + a, base + (b + j) * CHUNK + a + w);
               a += w;
             }
         }
       }
     }
   }
-  const visitSpecial = (fn: (x: number, y: number, z: number, id: number) => void) => {
-    if (chunkKey === undefined) {
-      world.forEach(fn, region);
+  const emitSpecial = (x: number, y: number, z: number, id: number) => {
+    const s = world.palette[id]!;
+    if (cube[id]) return;
+    const model = geometryKind[id] === 'custom' ? textured?.catalog.model(s) : undefined;
+    if (model) {
+      const level = light ? Math.max(light.at(x, y, z), emissionCache[id]) / 15 : 1;
+      const sky = light ? light.skyAt(x, y, z) / 15 : 1;
+      textured!.emitModel(model, x, y, z, level, sky);
+      quads += model.length;
       return;
     }
-    const chunk = world.chunks.get(chunkKey);
-    if (!chunk) return;
-    const [ox, oy, oz] = chunk.origin;
-    for (let i = 0; i < chunk.cells.length; i++) {
-      const id = chunk.cells[i];
-      if (!id) continue;
-      const x = ox + Math.floor(i / 256),
-        y = oy + (Math.floor(i / 16) % 16),
-        z = oz + (i % 16);
-      if (!region || contains(region, x, y, z)) fn(x, y, z, id);
+    const geometry =
+      staticGeometry[id] ?? visualGeometry(s, ([dx, dy, dz]) => world.palette[get([x + dx, y + dy, z + dz])]);
+    if (geometry.placeholder) {
+      const key = id + '|' + geometry.placeholder;
+      let item = diagnostics.get(key);
+      if (!item) {
+        item = {
+          code: 'placeholder',
+          name: s.name,
+          states: s.states,
+          reason: geometry.placeholder,
+          count: 0,
+          samples: [],
+        };
+        diagnostics.set(key, item);
+      }
+      item.count++;
+      if (item.samples.length < 16) item.samples.push([x, y, z]);
+    }
+    for (const [boxIndex, box] of geometry.boxes.entries()) {
+      const w0 = box[3] - box[0],
+        w1 = box[4] - box[1],
+        w2 = box[5] - box[2];
+      for (let d = 0; d < 3; d++)
+        for (const sign of [-1, 1]) {
+          // A contiguous water body has a shell, not six transparent faces
+          // per voxel. Cull only fully covered boundary faces; different
+          // liquid levels keep their exposed step faces. Region clipping
+          // intentionally exposes the cut surface for section views.
+          if (geometryKind[id] === 'water' && box[sign > 0 ? d + 3 : d] === (sign > 0 ? 1 : 0)) {
+            const adjacent: Vec3 = [x, y, z];
+            adjacent[d] += sign;
+            const otherId = get(adjacent);
+            const other = world.palette[otherId];
+            if (cube[otherId] && opacityCache[otherId] === 1) continue;
+            if (other && geometryKind[otherId] === 'water') {
+              const a = (d + 1) % 3,
+                b = (d + 2) % 3;
+              const covered = (staticGeometry[otherId] ?? visualGeometry(other, () => null)).boxes.some(
+                (n) =>
+                  n[sign > 0 ? d : d + 3] === (sign > 0 ? 0 : 1) &&
+                  n[a] <= box[a] &&
+                  n[a + 3] >= box[a + 3] &&
+                  n[b] <= box[b] &&
+                  n[b + 3] >= box[b + 3],
+              );
+              if (covered) continue;
+            }
+          }
+          const u = (d + 1) % 3,
+            v = (d + 2) % 3,
+            shift = sign > 0 ? (d === 0 ? w0 : d === 1 ? w1 : w2) : 0;
+          face(
+            x + box[0] + (d === 0 ? shift : 0),
+            y + box[1] + (d === 1 ? shift : 0),
+            z + box[2] + (d === 2 ? shift : 0),
+            u === 0 ? w0 : 0,
+            u === 1 ? w1 : 0,
+            u === 2 ? w2 : 0,
+            v === 0 ? w0 : 0,
+            v === 1 ? w1 : 0,
+            v === 2 ? w2 : 0,
+            sign,
+            id,
+            d,
+            !!geometry.placeholder,
+            geometry.boxColors?.[boxIndex],
+          );
+        }
     }
   };
-  visitSpecial((x, y, z, id) => {
-      const s = world.palette[id]!;
-      if (cube[id]) return;
-      const model = geometryKind[id] === 'custom' ? textured?.catalog.model(s) : undefined;
-      if (model) {
-        const level = light ? Math.max(light.at(x, y, z), emissionCache[id]) / 15 : 1;
-        const sky = light ? light.skyAt(x, y, z) / 15 : 1;
-        textured!.emitModel(model, x, y, z, level, sky);
-        quads += model.length;
-        return;
-      }
-      const geometry = staticGeometry[id] ?? visualGeometry(s, ([dx, dy, dz]) => world.palette[get([x + dx, y + dy, z + dz])]);
-      if (geometry.placeholder) {
-        const key = id + '|' + geometry.placeholder;
-        let item = diagnostics.get(key);
-        if (!item) {
-          item = {
-            code: 'placeholder',
-            name: s.name,
-            states: s.states,
-            reason: geometry.placeholder,
-            count: 0,
-            samples: [],
-          };
-          diagnostics.set(key, item);
-        }
-        item.count++;
-        if (item.samples.length < 16) item.samples.push([x, y, z]);
-      }
-      for (const [boxIndex, box] of geometry.boxes.entries()) {
-        const w0 = box[3] - box[0],
-          w1 = box[4] - box[1],
-          w2 = box[5] - box[2];
-        for (let d = 0; d < 3; d++)
-          for (const sign of [-1, 1]) {
-            // A contiguous water body has a shell, not six transparent faces
-            // per voxel. Cull only fully covered boundary faces; different
-            // liquid levels keep their exposed step faces. Region clipping
-            // intentionally exposes the cut surface for section views.
-            if (geometryKind[id] === 'water' && box[sign > 0 ? d + 3 : d] === (sign > 0 ? 1 : 0)) {
-              const adjacent: Vec3 = [x, y, z];
-              adjacent[d] += sign;
-              const otherId = get(adjacent);
-              const other = world.palette[otherId];
-              if (cube[otherId] && opacityCache[otherId] === 1) continue;
-              if (other && geometryKind[otherId] === 'water') {
-                const a = (d + 1) % 3,
-                  b = (d + 2) % 3;
-                const covered = (staticGeometry[otherId] ?? visualGeometry(other, () => null)).boxes.some(
-                  (n) =>
-                    n[sign > 0 ? d : d + 3] === (sign > 0 ? 0 : 1) &&
-                    n[a] <= box[a] &&
-                    n[a + 3] >= box[a + 3] &&
-                    n[b] <= box[b] &&
-                    n[b + 3] >= box[b + 3],
-                );
-                if (covered) continue;
-              }
-            }
-            const u = (d + 1) % 3,
-              v = (d + 2) % 3,
-              shift = sign > 0 ? (d === 0 ? w0 : d === 1 ? w1 : w2) : 0;
-            face(
-              x + box[0] + (d === 0 ? shift : 0),
-              y + box[1] + (d === 1 ? shift : 0),
-              z + box[2] + (d === 2 ? shift : 0),
-              u === 0 ? w0 : 0,
-              u === 1 ? w1 : 0,
-              u === 2 ? w2 : 0,
-              v === 0 ? w0 : 0,
-              v === 1 ? w1 : 0,
-              v === 2 ? w2 : 0,
-              sign,
-              id,
-              d,
-              !!geometry.placeholder,
-              geometry.boxColors?.[boxIndex],
-            );
-          }
-      }
-    });
+  // Emit special shapes after all greedy faces. For a whole-world request
+  // revisit the source rather than storing an unbounded coordinate list.
+  if (target) {
+    const [x, y, z] = target.origin;
+    for (let n = 0; n < specialCount; n++) {
+      const i = special[n];
+      emitSpecial(x + (i >> 8), y + ((i >> 4) & 15), z + (i & 15), target.cells[i]);
+    }
+  } else if (specialCount) world.forEach(emitSpecial, region);
+  // All nonempty masks and counts have been consumed. On an exception the
+  // dirty scratch set is discarded instead of being reused.
+  spareScratch = scratch;
   return {
     diagnostics: [...diagnostics.values()],
     positions: positions.finish(),

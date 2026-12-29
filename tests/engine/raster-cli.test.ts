@@ -54,11 +54,16 @@ test('preview --renderer cpu writes a PNG and honors --ssaa', async (t) => {
         name,
         '--out',
         out,
+        '--report',
         '--json',
       ]);
       const result = JSON.parse(log.mock.calls.at(-1)!.arguments.map(String).join(' '));
       assert.equal(resolve(result.image), join(resolve(out), `${name}-iso.png`));
       assert.deepEqual(pngSize(await readFile(resolve(result.image))), [96, 72]);
+      const { timings } = JSON.parse(await readFile(join(out, `${name}.json`), 'utf8'));
+      assert.equal(timings.meshReused, false);
+      for (const key of ['generateMs', 'prepareMs', 'lightMs', 'meshMs']) assert.ok(timings[key] >= 0);
+      assert.ok(JSON.parse(await readFile(join(out, `${name}.render.json`), 'utf8')).peakRssMiB > 0);
     }
   } finally {
     await rm(root, { recursive: true, force: true });

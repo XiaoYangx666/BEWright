@@ -54,6 +54,12 @@ function inclusive(a: Vertex, b: Vertex) {
   return b.y < a.y || (b.y === a.y && b.x > a.x);
 }
 
+// 3 vertices * (x,y,z,r,g,b,alpha,light,sky) + distance.
+const TRANSPARENT_STRIDE = 28;
+const TRANSPARENT_BLOCK_SHIFT = 9;
+const TRANSPARENT_BLOCK_SIZE = 1 << TRANSPARENT_BLOCK_SHIFT;
+const TRANSPARENT_BLOCK_MASK = TRANSPARENT_BLOCK_SIZE - 1;
+
 export function renderTriangles(
   meshes: readonly RasterInput[],
   camera: Camera,
@@ -69,7 +75,11 @@ export function renderTriangles(
   }
   let triangles = 0,
     drawCalls = 0;
-  const transparent: { a: Vertex; b: Vertex; c: Vertex; distance: number }[] = [];
+  // Transparent triangles are stored compactly in fixed-size Float64 blocks:
+  // three vertices (9 fields each) followed by their sort distance. Sorting an
+  // index array keeps the vertex payload untouched and scales with count.
+  const transparentBlocks: Float64Array[] = [];
+  let transparentCount = 0;
 
   function draw(a: Vertex, b: Vertex, c: Vertex, blend: boolean) {
     let area = (b.x - a.x) * (c.y - a.y) - (c.x - a.x) * (b.y - a.y);
@@ -159,10 +169,43 @@ export function renderTriangles(
     v.x = Math.round(v.x * 8192) / 8192;
     v.y = Math.round(v.y * 8192) / 8192;
   }
+  function storeVertex(data: Float64Array, offset: number, v: Vertex) {
+    data[offset] = v.x;
+    data[offset + 1] = v.y;
+    data[offset + 2] = v.z;
+    data[offset + 3] = v.r;
+    data[offset + 4] = v.g;
+    data[offset + 5] = v.b;
+    data[offset + 6] = v.alpha;
+    data[offset + 7] = v.light;
+    data[offset + 8] = v.sky;
+  }
+  function loadVertex(data: Float64Array, offset: number, v: Vertex) {
+    v.x = data[offset];
+    v.y = data[offset + 1];
+    v.z = data[offset + 2];
+    v.r = data[offset + 3];
+    v.g = data[offset + 4];
+    v.b = data[offset + 5];
+    v.alpha = data[offset + 6];
+    v.light = data[offset + 7];
+    v.sky = data[offset + 8];
+  }
   function submit(a: Vertex, b: Vertex, c: Vertex, blend: boolean) {
     if (!blend) return draw(a, b, c, false);
     const distance = camera.perspective ? 1 / a.z + 1 / b.z + 1 / c.z : -(a.z + b.z + c.z);
-    transparent.push({ a: { ...a }, b: { ...b }, c: { ...c }, distance });
+    const index = transparentCount++;
+    const blockIndex = index >>> TRANSPARENT_BLOCK_SHIFT;
+    let block = transparentBlocks[blockIndex];
+    if (!block) {
+      block = new Float64Array(TRANSPARENT_BLOCK_SIZE * TRANSPARENT_STRIDE);
+      transparentBlocks.push(block);
+    }
+    const base = (index & TRANSPARENT_BLOCK_MASK) * TRANSPARENT_STRIDE;
+    storeVertex(block, base, a);
+    storeVertex(block, base + 9, b);
+    storeVertex(block, base + 18, c);
+    block[base + 27] = distance;
   }
   const a = new Vertex(),
     b = new Vertex(),
@@ -288,7 +331,26 @@ export function renderTriangles(
     batch(m.translucentPositions, m.translucentColors, m.translucentLights, m.translucentSkies, m.translucentAlphas);
   }
   // Sort across chunk boundaries, after every opaque depth has been written.
-  transparent.sort((a, b) => b.distance - a.distance);
-  for (const t of transparent) draw(t.a, t.b, t.c, true);
+  if (transparentCount) {
+    const order = new Uint32Array(transparentCount);
+    for (let i = 0; i < transparentCount; i++) order[i] = i;
+    order.sort((i, j) => {
+      const bi = transparentBlocks[i >>> TRANSPARENT_BLOCK_SHIFT];
+      const bj = transparentBlocks[j >>> TRANSPARENT_BLOCK_SHIFT];
+      const d =
+        bj[(j & TRANSPARENT_BLOCK_MASK) * TRANSPARENT_STRIDE + 27] -
+        bi[(i & TRANSPARENT_BLOCK_MASK) * TRANSPARENT_STRIDE + 27];
+      return d || i - j;
+    });
+    for (let n = 0; n < transparentCount; n++) {
+      const i = order[n];
+      const block = transparentBlocks[i >>> TRANSPARENT_BLOCK_SHIFT];
+      const offset = (i & TRANSPARENT_BLOCK_MASK) * TRANSPARENT_STRIDE;
+      loadVertex(block, offset, a);
+      loadVertex(block, offset + 9, b);
+      loadVertex(block, offset + 18, c);
+      draw(a, b, c, true);
+    }
+  }
   return { triangles, drawCalls };
 }

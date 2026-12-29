@@ -306,7 +306,11 @@ export async function previewCommand(argv: string[], capture?: (snapshot: Previe
         if (values.report) {
           await atomicWrite(
             join(previewDir, `${job.run.name}.render.json`),
-            JSON.stringify({ building: loaded.definition.id, results: [result] }, null, 2),
+            JSON.stringify(
+              { building: loaded.definition.id, results: [result], peakRssMiB: process.resourceUsage().maxRSS / 1024 },
+              null,
+              2,
+            ),
           );
         }
         drawable[index] = {
