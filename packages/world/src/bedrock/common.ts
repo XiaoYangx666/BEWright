@@ -1,3 +1,4 @@
+import { TARGET } from '@bewright/blocks/target';
 import { block, type State } from '@bewright/core';
 import { decodeNbtLittle, encodeNbtLittle, type NbtTag } from '@bewright/structure/nbt';
 import { LevelDbError } from '@bewright/leveldb';
@@ -334,4 +335,14 @@ export function floatListField(compound: NbtTag | undefined, key: string, count:
     else return undefined;
   }
   return result;
+}
+
+export function paletteStateToDirectState(state: State, version = TARGET.blockVersion): BedrockPaletteState {
+  const tags: Record<string, NbtTag> = {};
+  for (const [key, value] of Object.entries(state.states)) {
+    if (typeof value === 'string') tags[key] = { type: 'string', value };
+    else if (typeof value === 'number') tags[key] = { type: 'int', value };
+    else tags[key] = { type: 'byte', value: value ? 1 : 0 };
+  }
+  return { name: state.name, states: tags, version };
 }

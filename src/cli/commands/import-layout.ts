@@ -6,9 +6,18 @@ import { composeWorldLayout, isWorldCoordinate, readWorldLayout } from '../../co
 import { CHUNK, type Box } from '../../core/structure.js';
 import { defaultJavaWorldsDir } from '../../project/config.js';
 import { WORLD_ROOT, atomicWrite, validateWorldFolderName, within } from '../../project/paths.js';
-import { createBedrockWorld, defaultMinecraftWorldsDir, minecraftRunning } from '../../targets/bedrock/create.js';
-import { comparePreservation, preservationInfo } from '../../targets/bedrock/preserve.js';
-import { analyzeDirectStructureInWorld, backupWorld, validateDirectStructure, validateWorldDirectory, writeStructureToWorld, type DirectAnalysis } from '../../targets/bedrock/world.js';
+import {
+  analyzeDirectStructureInWorld,
+  backupWorld,
+  comparePreservation,
+  createBedrockWorld,
+  preservationInfo,
+  validateDirectStructure,
+  validateWorldDirectory,
+  writeStructureToWorld,
+  type DirectAnalysis,
+} from '@bewright/world/bedrock';
+import { defaultMinecraftWorldsDir, minecraftRunning } from '../../targets/bedrock/create.js';
 import { encodeJavaWorld, exportJavaWorld } from '../../targets/java/world.js';
 import { contentOptions, parseTriple } from '../args.js';
 

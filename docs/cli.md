@@ -281,7 +281,7 @@ node ./node_modules/bewright/dist/cli/index.js import ../my-arch --local
 
 单建筑 Java 导入保留模型坐标。需要执行建筑 `check()` 时，先对所用建筑运行 `build`。
 
-> 单建筑 Bedrock **只在追加已有世界（`--world`）时默认逐格回读**；`--skip-verify` 跳过它。新建世界、`--local` 和 `--file` 不回读，写入完成后直接进游戏验收。世界表现异常（方块缺失、围栏/墙连接不对等）需要逐格定位时，用 `bewright inspect region` 查看区域，或用 `bewright export region` / `readWorldBlocks` 回读后自行比对。
+> 单建筑 Bedrock **只在追加已有世界（`--world`）时默认逐格回读**；`--skip-verify` 跳过它。新建世界、`--local` 和 `--file` 不回读，写入完成后直接进游戏验收。世界表现异常（方块缺失、围栏/墙连接不对等）需要逐格定位时，用 `bewright world inspect` 查看区域，或用 `bewright export region` / `readWorldBlocks` 回读后自行比对。
 >
 > 清单模式写入**已有 Bedrock 世界**时默认对比：`worldOverwrites` 列出目标格当前方块与模型不一致的情况（按方块名统计，`matched` 为已经一致的格数，空气不计入覆盖），`verification` 给出写入后的逐格回读，`preservation` 对比 `level.dat` 哈希与玩家记录键。写入时这两份报告来自同一次写入：覆盖统计在写入器读取待合并区块时顺手完成，校验在每批提交后回读该批区块。`--dry-run` 只做分析、不写入；`--skip-verify` 只跳过回读，覆盖统计与保留报告仍生成。对比全程不导出 `.mcstructure`，写入前世界必须处于关闭状态。
 
@@ -362,20 +362,20 @@ bewright export region dev --min '100,-60,200' --max '120,-40,220' --output arti
 
 ### 只读检查任意已有世界区域
 
-不需要注册部署目标时，用 `inspect region` 直接读取已有 Bedrock 存档中的一个小区域，输出 `report.json` 和俯视 `top.svg`。参数使用半开世界坐标 `--min X,Y,Z --max X,Y,Z`，`--dimension` 支持 `0|1|2`，`--output DIR` 不能位于世界目录内或已存在。报告会标记实体、方块实体、待定刻、副层与无法解析的记录，并明确声明结果不是无损写回来源。加 `--views` 会额外写出等距、去顶内部和立面切片三张 PNG，可用 `--cut-y Y` 与 `--section-z Z` 选择切面坐标。详见[区域只读检查](region-inspection.md)与[通用区域三视图](region-views.md)。
+不需要注册部署目标时，用 `world inspect` 直接读取已有 Bedrock 存档中的一个小区域，加 `--output DIR` 可输出 `report.json` 和俯视 `top.svg`。参数使用半开世界坐标 `--min X,Y,Z --max X,Y,Z`，`--dimension` 支持 `0|1|2`，`--output DIR` 不能位于世界目录内或已存在。报告会标记实体、方块实体、待定刻、副层与无法解析的记录，并明确声明结果不是无损写回来源。加 `--views` 会额外写出等距、去顶内部和立面切片三张 PNG，可用 `--cut-y Y` 与 `--section-z Z` 选择切面坐标。详见[区域只读检查](region-inspection.md)与[通用区域三视图](region-views.md)。
 
 ```powershell
-bewright inspect region --world /path/to/world --min 436,-4,436 --max 452,20,452 --output artifacts/spawn
-bewright inspect region --world /path/to/world --min 436,-4,436 --max 452,20,452 --output artifacts/spawn-views --views --cut-y 8 --section-z 444
+bewright world inspect --source /path/to/world --min 436,-4,436 --max 452,20,452 --output artifacts/spawn
+bewright world inspect --source /path/to/world --min 436,-4,436 --max 452,20,452 --output artifacts/spawn-views --views --cut-y 8 --section-z 444
 ```
 
 ### 对已有世界副本执行局部修改
 
-`edit region` 从只读源存档生成一个明确的新副本，并在写入前检查预期方块与特殊数据。默认 dry-run 只打印差异，不复制也不写入；`--apply` 后才复制到新目录、写入并回读验证改动、邻近/保护区和源存档不变；已应用的格重放为无操作。规格和完整示例见[已有世界局部修改](local-edit.md)。
+`world edit` 从只读源存档生成一个明确的新副本，并在写入前检查预期方块与特殊数据。默认 dry-run 只打印差异，不复制也不写入；`--apply --output` 后才复制到新目录、写入并回读验证改动、邻近/保护区和源存档不变；已应用的格重放为无操作。规格和完整示例见[已有世界局部修改](local-edit.md)。
 
 ```powershell
-bewright edit region --source /path/to/source --output /path/to/new-copy --spec edit.json --json
-bewright edit region --source /path/to/source --output /path/to/new-copy --spec edit.json --apply --json
+bewright world edit --source /path/to/source --spec edit.json --json
+bewright world edit --source /path/to/source --output /path/to/new-copy --spec edit.json --apply --json
 ```
 
 ## `bewright pack --layout FILE`

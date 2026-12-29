@@ -10,7 +10,7 @@ import { createBedrockWorld } from '../../src/targets/bedrock/create.js';
 import { inspectWorldRegionMetadata } from '../../src/targets/bedrock/region.js';
 import { readWorldBlocks } from '../../src/targets/bedrock/readback.js';
 import { writeStructureToWorld } from '../../src/targets/bedrock/world.js';
-import { paletteStateToDirectState } from '@bewright/world/bedrock/direct-format';
+import { paletteStateToDirectState } from '@bewright/world/bedrock/common';
 import { placeStructureOffset, placedWorldBox, transformBedrockPaletteState, type PlacementTransform } from '@bewright/world/bedrock/transform';
 import {
   verifyColumnStreamInWorld,

@@ -15,7 +15,7 @@ import {
 } from '@bewright/world/bedrock';
 import { atomicWrite, within } from '../../project/paths.js';
 import { inspectWorldRegion } from '../../targets/bedrock/region.js';
-import { renderRegionViews } from '../../targets/bedrock/views.js';
+import { renderRegionViews } from '@bewright/preview';
 import { parseTriple } from '../args.js';
 import { EXIT, UsageError } from '../errors.js';
 

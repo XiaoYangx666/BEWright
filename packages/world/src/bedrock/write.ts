@@ -1,6 +1,6 @@
 import { join } from 'node:path';
 import { LevelDb, LevelDbError, type LevelDbOperation } from '@bewright/leveldb';
-import type { Box, Vec3 } from '@bewright/core';
+import type { Box, Structure } from '@bewright/core';
 import type { NbtTag } from '@bewright/structure/nbt';
 import {
   BLOCKS_PER_SUBCHUNK,
@@ -11,6 +11,7 @@ import {
   canonicalPaletteStateNbt,
   chunkKeyBytes,
   isAirState,
+  paletteStateToDirectState,
   paletteStatesMatch,
   type BedrockPaletteState,
   type ChunkPosKey,
@@ -29,7 +30,6 @@ import {
 } from './subchunk.js';
 import { parseBiome, encodeBiome, emptyBiome } from './biome.js';
 import { mergeBlockEntityRecord, parseConsecutiveNbtRoots } from './block-entities.js';
-import { readDirectStructureFile } from './direct-format.js';
 
 export type DirectAnalysisSample = {
   x: number;
@@ -1028,11 +1028,11 @@ export async function analyzeCellsInWorld(options: {
   }
 }
 
-export async function checkExpectedFileInWorld(
+export async function checkExpectedInWorld(
   world: string,
-  origin: Vec3,
   dimension: number,
-  expectedFile: string,
+  expectedStructure: Structure,
+  region: Box,
 ): Promise<void> {
   type ChunkCheck = {
     records: ChunkRecords;
@@ -1041,18 +1041,16 @@ export async function checkExpectedFileInWorld(
   };
   const chunkCache = new Map<string, ChunkCheck>();
   const MAX_CACHED_CHUNKS = 8;
-  let db: LevelDb | undefined;
-  let palette: readonly BedrockPaletteState[] = [];
+  const db = LevelDb.open(join(world, 'db'), { readOnly: true });
   const load = (cx: number, cz: number): ChunkCheck => {
     const key = chunkKeyString(cx, cz);
     const cached = chunkCache.get(key);
     if (cached) {
-      // Refresh insertion order so sequentially grouped chunks stay cached.
       chunkCache.delete(key);
       chunkCache.set(key, cached);
       return cached;
     }
-    const records = readChunkRecords(db!, { x: cx, z: cz, dimension });
+    const records = readChunkRecords(db, { x: cx, z: cz, dimension });
     if (records.byTag.has(ChunkTag.LegacyTerrain))
       throw new Error('deployment requires modern paletted chunks');
     const entities = new Set<string>();
@@ -1077,59 +1075,55 @@ export async function checkExpectedFileInWorld(
     return entry;
   };
   try {
-    await readDirectStructureFile(expectedFile, {
-      onHeader(header) {
-        palette = header.palette;
-        db = LevelDb.open(join(world, 'db'), { readOnly: true });
-      },
-      onBlock(x, y, z, paletteIndex) {
-        const worldX = origin[0] + x;
-        const worldY = origin[1] + y;
-        const worldZ = origin[2] + z;
-        const expected = palette[paletteIndex]!;
-        const cx = Math.floor(worldX / 16);
-        const cz = Math.floor(worldZ / 16);
-        const entry = load(cx, cz);
-        if (entry.entities?.has(`${worldX},${worldY},${worldZ}`))
-          throw new Error(`deployment would replace a block entity at ${worldX},${worldY},${worldZ}`);
-        const subY = Math.floor(worldY / 16);
-        let parsed: ParsedBlockStorage[] | undefined;
-        if (entry.subchunks.has(subY)) parsed = entry.subchunks.get(subY);
-        else {
-          const record = entry.records.subchunks.get(subY);
-          if (record) {
-            const sub = parseSubchunk(record.value);
-            if (sub.kind !== 'paletted')
-              throw new Error('deployment requires modern paletted subchunks');
-            if (sub.storages.length > 2)
-              throw new Error('cannot merge a subchunk with more than two layers');
-            parsed = sub.storages;
-          }
-          entry.subchunks.set(subY, parsed);
+    const converted = new Map<number, BedrockPaletteState>();
+    expectedStructure.forEach((worldX, worldY, worldZ, id) => {
+      let expected = converted.get(id);
+      if (!expected) {
+        expected = paletteStateToDirectState(expectedStructure.palette[id]!);
+        converted.set(id, expected);
+      }
+      const cx = Math.floor(worldX / 16);
+      const cz = Math.floor(worldZ / 16);
+      const entry = load(cx, cz);
+      if (entry.entities?.has(`${worldX},${worldY},${worldZ}`))
+        throw new Error(`deployment would replace a block entity at ${worldX},${worldY},${worldZ}`);
+      const subY = Math.floor(worldY / 16);
+      let parsed: ParsedBlockStorage[] | undefined;
+      if (entry.subchunks.has(subY)) parsed = entry.subchunks.get(subY);
+      else {
+        const record = entry.records.subchunks.get(subY);
+        if (record) {
+          const sub = parseSubchunk(record.value);
+          if (sub.kind !== 'paletted')
+            throw new Error('deployment requires modern paletted subchunks');
+          if (sub.storages.length > 2)
+            throw new Error('cannot merge a subchunk with more than two layers');
+          parsed = sub.storages;
         }
-        const localX = ((worldX % 16) + 16) % 16;
-        const localY = ((worldY % 16) + 16) % 16;
-        const localZ = ((worldZ % 16) + 16) % 16;
-        const storageIndex = localX * 256 + localZ * 16 + localY;
-        if (parsed && parsed.length > 1) {
-          for (const secondary of parsed.slice(1)) {
-            const secondaryIndex = secondary.indices[storageIndex];
-            const state = secondaryIndex === undefined ? undefined : secondary.palette[secondaryIndex];
-            if (state && state.name !== 'minecraft:air')
-              throw new Error(
-                `deployment would replace a secondary block at ${worldX},${worldY},${worldZ}`,
-              );
-          }
+        entry.subchunks.set(subY, parsed);
+      }
+      const localX = ((worldX % 16) + 16) % 16;
+      const localY = ((worldY % 16) + 16) % 16;
+      const localZ = ((worldZ % 16) + 16) % 16;
+      const storageIndex = localX * 256 + localZ * 16 + localY;
+      if (parsed && parsed.length > 1) {
+        for (const secondary of parsed.slice(1)) {
+          const secondaryIndex = secondary.indices[storageIndex];
+          const state = secondaryIndex === undefined ? undefined : secondary.palette[secondaryIndex];
+          if (state && state.name !== 'minecraft:air')
+            throw new Error(
+              `deployment would replace a secondary block at ${worldX},${worldY},${worldZ}`,
+            );
         }
-        const actual = parsed && parsed.length > 0 ? actualState(entry.records, parsed, storageIndex) : undefined;
-        const matches = actual
-          ? actual.name === expected.name && paletteStatesMatch(actual, expected)
-          : expected.name === 'minecraft:air';
-        if (!matches)
-          throw new Error(`world changed after deployment planning at ${worldX},${worldY},${worldZ}`);
-      },
-    });
+      }
+      const actual = parsed && parsed.length > 0 ? actualState(entry.records, parsed, storageIndex) : undefined;
+      const matches = actual
+        ? actual.name === expected.name && paletteStatesMatch(actual, expected)
+        : expected.name === 'minecraft:air';
+      if (!matches)
+        throw new Error(`world changed after deployment planning at ${worldX},${worldY},${worldZ}`);
+    }, region);
   } finally {
-    db?.close();
+    db.close();
   }
 }

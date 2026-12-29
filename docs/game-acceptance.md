@@ -50,7 +50,7 @@ node dist/cli/index.js preview demo-arch --all-views # 生成声明视图截图
 node dist/cli/index.js export demo-arch --edition java --name "拱门验收"
 ```
 
-用 26.1.2 客户端加载，确认世界出现在列表、地形为超平坦、建筑位置与坐标一致。脚本化核验（`level.dat`、`world_gen_settings.dat`、Anvil 区块坐标与区段数）可直接按 `tests/engine/java-world.integration.test.ts` 用独立 NBT 读取器检查；Java 导出与 Bedrock 存档读写均由纯 TypeScript 实现完成，不再经过 sidecar；Bedrock 存档诊断可用 `bewright inspect region`、`bewright diff` 或 `readWorldBlocks`。
+用 26.1.2 客户端加载，确认世界出现在列表、地形为超平坦、建筑位置与坐标一致。脚本化核验（`level.dat`、`world_gen_settings.dat`、Anvil 区块坐标与区段数）可直接按 `tests/engine/java-world.integration.test.ts` 用独立 NBT 读取器检查；Java 导出与 Bedrock 存档读写均由纯 TypeScript 实现完成，不再经过 sidecar；Bedrock 存档诊断可用 `bewright world inspect`、`bewright diff` 或 `readWorldBlocks`。
 
 ## 验收记录
 

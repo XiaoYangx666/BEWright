@@ -6,7 +6,7 @@ import { read as readNbt } from 'nbtify';
 import { minecraftBlock, registryBlocks, registrySource } from '../../blocks/registry.js';
 import { materials } from '../../blocks/materials.js';
 import { TARGET } from '../../blocks/target.js';
-import { exportMcstructure, MCSTRUCTURE_FORMAT_VERSIONS, blockIndexLayers } from '../../targets/bedrock/mcstructure.js';
+import { exportMcstructure, MCSTRUCTURE_FORMAT_VERSIONS, blockIndexLayers } from '@bewright/structure';
 import { Structure, type Box } from '../../core/structure.js';
 import { PROJECT_ROOT } from '../../project/paths.js';
 import { blockGallery } from '../fixtures/block-gallery.js';

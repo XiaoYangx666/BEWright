@@ -26,13 +26,11 @@ export type {
 export {
   validateWorldDirectory,
   backupWorld,
-  encodeDirectStructure,
-  directStructureStream,
   placeStructureInWorld,
   writeStructureToWorld,
   countMcstructureCells,
 } from './world.js';
-export type { DirectStructureStream, WorldPlacement, WorldPlacementResult } from './world.js';
+export type { WorldPlacement, WorldPlacementResult } from './world.js';
 export { minecraftRunning, defaultMinecraftWorldsDir, createBedrockWorld } from './create.js';
 export type { NewWorldOptions, CreatedWorld } from './create.js';
 export {

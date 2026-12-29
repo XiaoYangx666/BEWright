@@ -1,6 +1,6 @@
 # 通用区域三视图（等距 / 去顶内部 / 立面切片）
 
-`src/targets/bedrock/views.ts` 提供一个不依赖浏览器的只读预览入口，输入任意 `Structure` 与半开世界坐标范围，输出三张可直接保存的 PNG。它不绑定具体游戏或地图，可用于任何新建模型、区域快照或世界读回结果；`bewright inspect region --views` 也使用同一实现（见[区域只读检查](region-inspection.md)）。
+`@bewright/preview` 的 `renderRegionViews`（经 `src/targets/bedrock/views.ts` 转导）提供一个不依赖浏览器的只读预览入口，输入任意 `Structure` 与半开世界坐标范围，输出三张可直接保存的 PNG。它不绑定具体游戏或地图，可用于任何新建模型、区域快照或世界读回结果；`bewright world inspect --output DIR --views` 也使用同一实现（见[区域只读检查](region-inspection.md)）。
 
 ```ts
 import { renderRegionViews } from 'bewright';

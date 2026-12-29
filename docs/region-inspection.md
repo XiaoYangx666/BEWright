@@ -1,9 +1,9 @@
 # 已有世界区域只读检查
 
-`bewright inspect region` 只读打开已有 Bedrock 存档（LevelDB），提取一个区域的主层方块，生成俯视预览和特殊数据标记。它复用纯 TypeScript 的 `@bewright/leveldb` 与 `@bewright/world/bedrock` 只读路径，不修改世界，也不代替 `.mcstructure` 无损导出。
+`bewright world inspect` 只读打开已有 Bedrock 存档（LevelDB），提取一个区域的主层方块，加 `--output DIR` 可生成俯视预览和特殊数据标记。它复用纯 TypeScript 的 `@bewright/leveldb` 与 `@bewright/world/bedrock` 只读路径，不修改世界，也不代替 `.mcstructure` 无损导出。
 
 ```sh
-bewright inspect region --world /path/to/world --min 436,-4,436 --max 452,20,452 --output artifacts/spawn
+bewright world inspect --source /path/to/world --min 436,-4,436 --max 452,20,452 --output artifacts/spawn
 # 可选：--dimension 0|1|2（默认 0 主世界），--views [--cut-y Y --section-z Z]，--json 打印报告
 ```
 

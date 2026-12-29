@@ -1,17 +1,14 @@
-import { constants, createWriteStream } from 'node:fs';
-import { copyFile, lstat, mkdir, mkdtemp, readFile, readdir, realpath, rm } from 'node:fs/promises';
+import { constants } from 'node:fs';
+import { copyFile, lstat, mkdir, readFile, readdir, realpath, rm } from 'node:fs/promises';
 import { basename, dirname, join, resolve } from 'node:path';
-import { Readable } from 'node:stream';
-import { pipeline } from 'node:stream/promises';
 import { isDeepStrictEqual } from 'node:util';
 import { validateBlockState } from '@bewright/blocks/registry';
 import { AIR, assertBox, block, contains, Structure, type Box, type State, type Vec3 } from '@bewright/core';
-import { tmpdir } from 'node:os';
 import { relative, isAbsolute } from 'node:path';
 import { equalLocalEditState, forEachModelDifference, localEditStateKey } from './model-diff.js';
 import { readWorldBlocks } from './readback.js';
 import { inspectWorldRegionMetadata, type RegionInspection as RegionSidecarInspection } from './region.js';
-import { directStructureStream, validateDirectStructure, validateWorldDirectory, writeStructureToWorld } from './world.js';
+import { validateDirectStructure, validateWorldDirectory, writeStructureToWorld } from './world.js';
 
 export { localEditStateKey as stateKey };
 
@@ -577,35 +574,27 @@ async function applyPrepared(prepared: PreparedLocalEdit): Promise<LocalEditRepo
       }));
       const writeBox = enclosingBox(writeRegions);
       validateDirectStructure(patch, writeBox);
-      const temp = await mkdtemp(join(tmpdir(), 'bewright-local-edit-'));
-      try {
-        const expectedFile = join(temp, 'expected');
-        const expectedPayload = directStructureStream(expected, writeBox, { worldSnapshot: true });
-        await pipeline(Readable.from(expectedPayload.chunks), createWriteStream(expectedFile, { flags: 'wx' }));
-        const result = await writeStructureToWorld(patch, writeBox, {
-          world: writeRoot,
-          position: writeBox.min,
-          backup: false,
-          skipEmptyChunks: true,
-          expectedFile,
-          verify: true,
-        });
-        if (
-          !result.verification ||
-          result.verification.cells !== toChange.length ||
-          result.verification.matched !== toChange.length
-        )
-          throw new Error(
-            `Written block states did not verify (${result.verification?.matched ?? 0}/${toChange.length})`,
-          );
-        writer = {
-          touchedChunks: result.touchedChunks,
-          placedBlocks: result.placedBlocks,
-          checkedBlocks: result.verification.matched,
-        };
-      } finally {
-        await rm(temp, { recursive: true, force: true });
-      }
+      const result = await writeStructureToWorld(patch, writeBox, {
+        world: writeRoot,
+        position: writeBox.min,
+        backup: false,
+        skipEmptyChunks: true,
+        expected: { structure: expected, region: writeBox },
+        verify: true,
+      });
+      if (
+        !result.verification ||
+        result.verification.cells !== toChange.length ||
+        result.verification.matched !== toChange.length
+      )
+        throw new Error(
+          `Written block states did not verify (${result.verification?.matched ?? 0}/${toChange.length})`,
+        );
+      writer = {
+        touchedChunks: result.touchedChunks,
+        placedBlocks: result.placedBlocks,
+        checkedBlocks: result.verification.matched,
+      };
     }
 
     const boxes = [prepared.spec.edit, ...prepared.spec.protect];

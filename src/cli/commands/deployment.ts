@@ -20,7 +20,7 @@ import {
   planDeployment,
   selectInstances,
 } from '../../targets/bedrock/deployment.js';
-import { exportWorldTiles, readbackTiles } from '../../targets/bedrock/readback.js';
+import { exportWorldTiles, readbackTiles } from '@bewright/world/bedrock';
 import { CONTENT_OPTION, contentOptions, parseTriple } from '../args.js';
 import { EXIT, UsageError } from '../errors.js';
 

@@ -2,8 +2,6 @@ export {
   analyzeDirectStructureInWorld,
   backupWorld,
   countMcstructureCells,
-  directStructureStream,
-  encodeDirectStructure,
   nextWorldBackupPath,
   placeStructureInWorld,
   readPlainV1,
@@ -15,7 +13,6 @@ export {
 export type {
   DirectAnalysis,
   DirectAnalysisSample,
-  DirectStructureStream,
   DirectWorldPlacement,
   WorldPlacement,
   WorldPlacementResult,

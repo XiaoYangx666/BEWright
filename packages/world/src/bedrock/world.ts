@@ -5,21 +5,20 @@ import { TARGET } from '@bewright/blocks/target';
 import { validateBlockState } from '@bewright/blocks/registry';
 import { assertBox, type Box, Structure, type Vec3 } from '@bewright/core';
 import type { NbtTag } from '@bewright/structure/nbt';
-import { DEFAULT_BLOCK_VERSION, canonicalPaletteStateNbt, type BedrockPaletteState } from './common.js';
+import {
+  DEFAULT_BLOCK_VERSION,
+  canonicalPaletteStateNbt,
+  paletteStateToDirectState,
+  type BedrockPaletteState,
+} from './common.js';
 import {
   countMcstructureCellValues,
   parseRawMcstructure,
   type RawStructure,
 } from './raw-structure.js';
 import {
-  directStructureStream,
-  encodeDirectStructure,
-  paletteStateToDirectState,
-  type DirectStructureStream,
-} from './direct-format.js';
-import {
   analyzeColumnStreamInWorld,
-  checkExpectedFileInWorld,
+  checkExpectedInWorld,
   verifyColumnStreamInWorld,
   verifyWrittenCells,
   writeCellsToWorld,
@@ -40,8 +39,6 @@ import {
 } from './transform.js';
 import { preparePlainV1Structure } from './plain-structure.js';
 
-export { directStructureStream, encodeDirectStructure };
-export type { DirectStructureStream };
 export type { DirectAnalysis, DirectAnalysisSample };
 export { readPlainV1, preparePlainV1Structure } from './plain-structure.js';
 
@@ -62,7 +59,8 @@ export type DirectWorldPlacement = Omit<WorldPlacement, 'structure'> & {
   skipEmptyChunks?: boolean;
   reportOverwrites?: boolean;
   verify?: boolean;
-  expectedFile?: string;
+  /** Optional in-memory snapshot of expected live states verified before backup/write. */
+  expected?: { structure: Structure; region: Box };
   backupDestination?: string;
 };
 
@@ -445,12 +443,12 @@ async function placeDirectPayload(
     palette: payload.palette,
     box: payload.box,
     skipEmptyChunks: options.skipEmptyChunks,
-    patchExisting: Boolean(options.expectedFile),
+    patchExisting: Boolean(options.expected),
     reportOverwrites: options.reportOverwrites,
     blockEntities,
   };
-  if (options.expectedFile) {
-    await checkExpectedFileInWorld(world, options.position as Vec3, dimension, options.expectedFile);
+  if (options.expected) {
+    await checkExpectedInWorld(world, dimension, options.expected.structure, options.expected.region);
     backupPath = await prepareBackup(world, options);
   } else {
     backupPath = await prepareBackup(world, options);

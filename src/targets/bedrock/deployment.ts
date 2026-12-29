@@ -1,8 +1,5 @@
-import { createWriteStream } from 'node:fs';
-import { mkdir, mkdtemp, rm, stat } from 'node:fs/promises';
+import { stat } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
-import { Readable } from 'node:stream';
-import { pipeline } from 'node:stream/promises';
 import { composeLayout, inverseTransformPosition, orderLayoutLayers, transform } from '@bewright/core';
 import type { ContentOptions } from '../../content/discover.js';
 import { prepareModel } from '../../content/model.js';
@@ -14,11 +11,16 @@ import type {
   DeploymentLayout,
   DeploymentTarget,
 } from '../../project/deployment-target.js';
-import { CACHE_ROOT, PROJECT_ROOT, WORLD_ROOT, within } from '../../project/paths.js';
+import { PROJECT_ROOT, WORLD_ROOT, within } from '../../project/paths.js';
 import { minecraftRunning } from './create.js';
-import { equalDeploymentState, forEachModelDifference } from './model-diff.js';
-import { readWorldBlocks } from './readback.js';
-import { directStructureStream, nextWorldBackupPath, validateDirectStructure, writeStructureToWorld } from './world.js';
+import {
+  equalDeploymentState,
+  forEachModelDifference,
+  nextWorldBackupPath,
+  readWorldBlocks,
+  validateDirectStructure,
+  writeStructureToWorld,
+} from '@bewright/world/bedrock';
 
 type Layout = Awaited<ReturnType<typeof readWorldLayout>>;
 type ConflictPolicy = 'stop' | 'keep-world' | 'use-source';
@@ -282,18 +284,13 @@ export async function applyDeployment(
   if (within(target.world, backupRoot)) throw new Error('The backup directory must be outside the target world');
   const backupPath = await nextWorldBackupPath(target.world, backupRoot);
   const region = plan.writeBounds;
-  await mkdir(CACHE_ROOT, { recursive: true });
-  const directory = await mkdtemp(join(CACHE_ROOT, 'world-deploy-'));
   try {
-    const expectedFile = join(directory, 'expected');
-    const expected = directStructureStream(plan.expected, region, { worldSnapshot: true });
-    await pipeline(Readable.from(expected.chunks), createWriteStream(expectedFile, { flags: 'wx' }));
     const report = await writeStructureToWorld(plan.patch, region, {
       world: target.world,
       position: region.min,
       backup: false,
       skipEmptyChunks: true,
-      expectedFile,
+      expected: { structure: plan.expected, region },
       backupDestination: backupPath,
       verify: true,
     });
@@ -309,7 +306,5 @@ export async function applyDeployment(
       ? ` Pre-deployment backup: ${backupPath}.`
       : '';
     throw new Error(`Deployment failed.${backup} ${String(error)}`, { cause: error });
-  } finally {
-    await rm(directory, { recursive: true, force: true });
   }
 }

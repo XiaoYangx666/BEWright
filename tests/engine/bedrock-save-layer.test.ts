@@ -10,7 +10,7 @@ import { createBedrockWorld } from '../../src/targets/bedrock/create.js';
 import { applyLocalEdit, type LocalEditSpec } from '../../src/targets/bedrock/local-edit.js';
 import { exportMcstructure } from '../../src/targets/bedrock/mcstructure.js';
 import { readWorldBlocks } from '../../src/targets/bedrock/readback.js';
-import { directStructureStream, placeStructureInWorld, writeStructureToWorld } from '../../src/targets/bedrock/world.js';
+import { placeStructureInWorld, writeStructureToWorld } from '@bewright/world/bedrock';
 
 async function fixture(t: test.TestContext, name: string) {
   await mkdir('cache', { recursive: true });
@@ -118,10 +118,8 @@ test('stale expected plan is rejected before backup and leaves the world untouch
   const original = new Structure(false);
   original.set(...cell, b('stone'));
   await writeStructureToWorld(original, box, { world, position: box.min, backup: false, skipEmptyChunks: true });
-  const expectedFile = join(root, 'expected.blk');
   const expected = new Structure(false);
   expected.set(...cell, b('stone'));
-  await writeFile(expectedFile, Buffer.concat([...directStructureStream(expected, box, { worldSnapshot: true }).chunks]));
 
   const live = new Structure(false);
   live.set(...cell, b('gold_block'));
@@ -138,7 +136,7 @@ test('stale expected plan is rejected before backup and leaves the world untouch
         backup: false,
         backupDestination,
         skipEmptyChunks: true,
-        expectedFile,
+        expected: { structure: expected, region: box },
         verify: true,
       }),
     /world changed after deployment planning/,

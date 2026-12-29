@@ -1,13 +1,13 @@
 # 已有世界局部修改（新副本）
 
-`bewright edit region` 对已有 Bedrock 存档（仅主世界）执行受检的局部主层方块修改。源存档始终只读；结果只写入一个明确指定的全新副本目录。默认 dry-run 只检查并输出差异，`--apply` 才复制并修改副本。
+`bewright world edit` 对已有 Bedrock 存档（仅主世界）执行受检的局部主层方块修改。源存档始终只读；结果只写入一个明确指定的全新副本目录。默认 dry-run 只检查并输出差异，`--apply --output` 才复制并修改副本。
 
 ```sh
 # 1) dry-run：比对预期方块、检查特殊数据、打印差异，不复制也不写入世界
-bewright edit region --source /path/to/source --output /path/to/new-copy --spec edit.json --json
+bewright world edit --source /path/to/source --spec edit.json --json
 
 # 2) 对全新副本执行并回读验证
-bewright edit region --source /path/to/source --output /path/to/new-copy --spec edit.json --apply --json
+bewright world edit --source /path/to/source --output /path/to/new-copy --spec edit.json --apply --json
 ```
 
 ## 从局部模型安装或更新
@@ -85,13 +85,13 @@ cat > /tmp/edit.json <<'JSON'
 JSON
 
 # dry-run
-bewright edit region --source /path/to/snapshot --output /tmp/edit-copy-1 --spec /tmp/edit.json --json
+bewright world edit --source /path/to/snapshot --spec /tmp/edit.json --json
 
 # apply 到全新副本
-bewright edit region --source /path/to/snapshot --output /tmp/edit-copy-1 --spec /tmp/edit.json --apply --json
+bewright world edit --source /path/to/snapshot --output /tmp/edit-copy-1 --spec /tmp/edit.json --apply --json
 
 # 重复应用：以副本为源、再新建一个副本，应得到 applied=0
-bewright edit region --source /tmp/edit-copy-1 --output /tmp/edit-copy-2 --spec /tmp/edit.json --apply --json
+bewright world edit --source /tmp/edit-copy-1 --output /tmp/edit-copy-2 --spec /tmp/edit.json --apply --json
 ```
 
 期望结果：第一次 `applied: 1`、`checks` 全通过、副本目标为 `minecraft:soul_lantern` 且周边保持不变；第二次 `applied: 0`、`alreadyApplied: 1`；源快照哈希不变。编辑区若包含方块实体等特殊数据，命令会拒绝且不生成输出副本。

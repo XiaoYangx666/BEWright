@@ -273,7 +273,7 @@ CLI 以当前工作目录作为工作区，用于发现内容、配置和写入�
 - `build` 默认执行标准模型诊断、场景注册的构件检查与建筑 `check()`；`check` 是只生成与检查的入口。命令退出码、跳过检查及结构格式选项见 [CLI](cli.md)。公共检查算子在最终 `Structure` 上检查保护区、支撑、通行与水段契约，建筑特有规则留在建筑中。
 - 预览形状的盒体由 `shapes.ts` 定义；方块到模型的映射结合自动满方块判定、状态族规则与手写条目。覆盖情况用 `blocks --building <id> --report` 查询，不在文档固定数量。
 - Bedrock 墙状态由 `blocks/connections.ts` 在导出或写入前按邻居推导，仅相对两向连接的直段降低柱头。Java 编码器独立推导连接；当前墙的 `up` 按连接方向数量判断，详见 [Java 语义边界](java-world-export.md#语义边界)，不能假定两版规则完全相同。
-- 写入报告的 `placedBlocks` 是实际写入格数（含显式空气），`regionCells` 是包围盒体积。独立回读用于专项诊断：`registry verify` 检查编码器；已注册目标用 `diff` 比较、`export region` 导出区域，其他逐格定位可直接调用世界回读 API 或 `inspect region` / `export region`。追加已有 Bedrock 存档时按导入默认回读；其他日常交付默认不回读。
+- 写入报告的 `placedBlocks` 是实际写入格数（含显式空气），`regionCells` 是包围盒体积。独立回读用于专项诊断：`registry verify` 检查编码器；已注册目标用 `diff` 比较、`export region` 导出区域，其他逐格定位可直接调用世界回读 API 或 `world inspect` / `export region`。追加已有 Bedrock 存档时按导入默认回读；其他日常交付默认不回读。
 - 模型检查、截图、编码与写入均不能替代客户端加载和玩家通行；按 [游戏验收](game-acceptance.md) 保存本次世界的证据。
 
 ## 测试布局
