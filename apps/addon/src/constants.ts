@@ -15,7 +15,7 @@ export function createAddonManifest() {
     header: {
       name: 'BEWright Addon',
       description:
-        'Official thin BEWright SDK addon: server-net control channel, overworld inspect/build via parseProgram and startBuild.',
+        'Official thin BEWright SDK addon: server-net control channel, overworld inspect/build/plan via parseProgram, startBuild, startPlacement and persistent instances.',
       uuid: ADDON_HEADER_UUID,
       version: [...ADDON_VERSION],
       min_engine_version: [...ADDON_MIN_ENGINE_VERSION],

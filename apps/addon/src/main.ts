@@ -1,9 +1,12 @@
-import { system, world } from '@minecraft/server';
+import { BlockPermutation, system, world } from '@minecraft/server';
 import { secrets, variables, type SecretString } from '@minecraft/server-admin';
 import { HttpHeader, websocket } from '@minecraft/server-net';
-import { startBuild as sdkStartBuild } from '@bewright/bedrock';
+import { startBuild as sdkStartBuild, startPlacement as sdkStartPlacement } from '@bewright/bedrock';
+import { createAreaPool } from './areas.js';
+import { createBedrockInstanceHost } from './instances/bedrock.js';
 import {
   createAddonController,
+  type AddonBlockState,
   type AddonBox,
   type AddonHost,
   type AddonInspectBlock,
@@ -30,7 +33,67 @@ function readRawConfig(): AddonRawConfig {
   } catch {
     token = undefined;
   }
-  return { url, bounds, token };
+  let verification: unknown;
+  try {
+    verification = variables.get('bewrightVerification');
+  } catch {
+    verification = 'full';
+  }
+  let blockPolicy: unknown;
+  try {
+    blockPolicy = variables.get('bewrightBlockPolicy');
+  } catch {
+    blockPolicy = undefined;
+  }
+  let instancePermissions: unknown;
+  try {
+    instancePermissions = variables.get('bewrightInstancePermissions');
+  } catch {
+    instancePermissions = undefined;
+  }
+  let protectedAreas: unknown;
+  try {
+    protectedAreas = variables.get('bewrightProtectedAreas');
+  } catch {
+    protectedAreas = undefined;
+  }
+  let planLimits: unknown;
+  try {
+    planLimits = variables.get('bewrightPlanLimits');
+  } catch {
+    planLimits = undefined;
+  }
+  let instanceLimits: unknown;
+  try {
+    instanceLimits = variables.get('bewrightInstanceLimits');
+  } catch {
+    instanceLimits = undefined;
+  }
+  let planOrder: unknown;
+  try {
+    planOrder = variables.get('bewrightPlanOrder');
+  } catch {
+    planOrder = undefined;
+  }
+  let planBatchMode: unknown;
+  try {
+    planBatchMode = variables.get('bewrightPlanBatchMode');
+  } catch {
+    planBatchMode = undefined;
+  }
+  return {
+    url,
+    bounds,
+    token,
+    verification,
+    ...(blockPolicy === undefined ? {} : { blockPolicy }),
+    ...(instancePermissions === undefined ? {} : { instancePermissions }),
+    ...(protectedAreas === undefined ? {} : { protectedAreas }),
+    ...(planLimits === undefined ? {} : { planLimits }),
+    ...(instanceLimits === undefined ? {} : { instanceLimits }),
+    ...(planOrder === undefined ? {} : { planOrder }),
+    ...(planBatchMode === undefined ? {} : { planBatchMode }),
+  };
 }
 
 const WORLD_ID_PROPERTY = 'bewright.addon.worldId.v1';
@@ -62,6 +125,17 @@ function stateSnapshot(states: Record<string, boolean | number | string>): Recor
   const result: Record<string, boolean | number | string> = {};
   for (const key of Object.keys(states).sort()) result[key] = states[key]!;
   return result;
+}
+
+function resolveBlockState(state: AddonBlockState): AddonBlockState {
+  const permutation = BlockPermutation.resolve(state.name as never, { ...state.states } as never);
+  if (!permutation) throw new Error(`Block state ${state.name} resolved to no permutation`);
+  const resolvedStates = stateSnapshot(permutation.getAllStates() as Record<string, boolean | number | string>);
+  for (const [key, expected] of Object.entries(state.states)) {
+    if (!Object.hasOwn(resolvedStates, key) || resolvedStates[key] !== expected)
+      throw new Error(`Block state ${state.name} resolved ${key}=${String(resolvedStates[key])}, expected ${String(expected)}`);
+  }
+  return { name: permutation.type.id, states: resolvedStates };
 }
 
 function inspectBlocks(box: AddonBox): AddonInspectBlock[] {
@@ -110,6 +184,9 @@ async function connectSocket(url: string, headers: HttpHeader[]): Promise<AddonS
   };
 }
 
+const areas = createAreaPool(() => world.tickingAreaManager, system, console.warn);
+const instanceHost = createBedrockInstanceHost();
+
 const host: AddonHost = {
   readConfig: readRawConfig,
   createHeader(key: string, value: string | SecretString) {
@@ -140,8 +217,16 @@ const host: AddonHost = {
     }));
   },
   inspectBlocks,
-  startBuild(definition, options) {
-    return sdkStartBuild(definition, options);
+  resolveBlockState,
+  instanceHost,
+  acquireAreaLease(dimension, box) {
+    return areas.lease(dimension, box);
+  },
+  startBuild(definition, options, bounds) {
+    return areas.build(options.dimension, bounds, () => sdkStartBuild(definition, options));
+  },
+  startPlacement(plan, options) {
+    return sdkStartPlacement(plan, options);
   },
   log(level, message) {
     if (level === 'error') console.error(message);
@@ -151,6 +236,7 @@ const host: AddonHost = {
 };
 
 const addon = createAddonController(host);
+system.beforeEvents.shutdown.subscribe(() => addon.stop());
 let started = false;
 
 world.afterEvents.worldLoad.subscribe(() => {

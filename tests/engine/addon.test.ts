@@ -326,8 +326,9 @@ function createFixture() {
   };
 }
 
-async function connectReady(options?: AddonOptions) {
+async function connectReady(options?: AddonOptions, config = DEFAULT_CONFIG) {
   const fixture = createFixture();
+  fixture.setConfig(config);
   const controller = createAddonController(fixture.host, options);
   controller.start();
   await fixture.flush();
@@ -348,6 +349,7 @@ function responseFor(socket: FakeSocket, id: string): Record<string, unknown> {
 test('rejects missing or invalid configuration without connecting or logging secrets', async () => {
   const cases: Array<{ config: AddonRawConfig; reason: RegExp; secret?: string }> = [
     { config: {}, reason: /bewrightUrl/ },
+    { config: { ...DEFAULT_CONFIG, verification: 'fast' }, reason: /bewrightVerification/ },
     {
       config: { ...DEFAULT_CONFIG, token: undefined },
       reason: /bewrightToken/,
@@ -664,6 +666,7 @@ test('build enforces permissions, whitelist, integer arguments, size limits, and
   const startedCall = fixture.startedJobs[0]!;
   assert.equal(startedCall.definition.id, 'addon-wall');
   assert.equal(startedCall.options.dimension.id, 'overworld');
+  assert.equal(startedCall.options.verification, 'full');
   assert.deepEqual(startedCall.options.origin, { x: 0, y: 0, z: 0 });
   assert.deepEqual(startedCall.options.allowedBounds, { min: [-10, 0, -10], max: [10, 10, 10] });
   assert.deepEqual(startedCall.options.params, { seed: 1 });
@@ -1084,6 +1087,25 @@ test('disconnects keep running jobs, drop stale messages, rotate sessions, and n
   assert.equal(fixture.inspectCalls.length, 0);
   assert.equal(fixture.playerReads, 0);
   controller.stop();
+});
+
+test('controller stop cancels running builds even after a socket disconnect', async () => {
+  const { fixture, controller, socket } = await connectReady(undefined, { ...DEFAULT_CONFIG, verification: 'auto' });
+  socket.receive({
+    type: 'request', id: 'submit', method: 'build',
+    params: { id: 'pending', program: PROGRAM_TEXT, origin: { x: 0, y: 0, z: 0 }, dimension: 'overworld' },
+  });
+  fixture.runTick();
+  await fixture.flush();
+  const handle = fixture.startedJobs[0]!.handle;
+  assert.equal(fixture.startedJobs[0]!.options.verification, 'auto');
+  socket.drop();
+  assert.equal(handle.cancelCount, 0);
+  controller.stop();
+  controller.stop();
+  await fixture.flush();
+  assert.equal(handle.cancelCount, 1);
+  assert.equal(handle.job.progress.phase, 'cancelled');
 });
 
 test('block whitelist contains only namespaced stable blocks and controller defaults are bounded', () => {
