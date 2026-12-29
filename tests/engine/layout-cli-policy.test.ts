@@ -1,16 +1,13 @@
+import { existsSync } from 'node:fs';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { existsSync } from 'node:fs';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
-import { dirname, join } from 'node:path';
+import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import test, { type TestContext } from 'node:test';
 import { WORLD_ROOT, within } from '../../src/project/paths.js';
-import { sidecarBinary } from '../../src/project/sidecar.js';
 import { readWorldBlocks } from '../../src/targets/bedrock/readback.js';
 
-const binaries = ['blockwright-world', 'blockwright-world-init', 'blockwright-world-export'];
-const hasSidecars = binaries.every((name) => existsSync(sidecarBinary(name)));
 const cliPath = fileURLToPath(new URL('../../src/cli/index.ts', import.meta.url));
 const ORIGIN = [32, -55, 32] as const;
 const OVERLAP = ORIGIN.join(',');
@@ -85,7 +82,6 @@ async function fixture(
         cwd: root,
         encoding: 'utf8',
         windowsHide: true,
-        env: { ...process.env, BLOCKWRIGHT_BIN_DIR: dirname(sidecarBinary('blockwright-world')) },
       },
     );
     assert.equal(result.status, status, result.error?.message ?? result.stderr ?? result.stdout);
@@ -104,7 +100,6 @@ test('import --layout --local --dry-run rejects layout.conflict="error" on overl
 
 test(
   'deploy --adopt and diff reject layout.conflict="error" overlap and a rejected adopt writes no baseline',
-  { skip: !hasSidecars },
   async (t) => {
     const { root, layout, writeLayout, run } = await fixture(t, 'overwrite');
     run(['import', '--layout', layout, '--local', '--folder', 'policy-world', '--json']);
@@ -126,7 +121,7 @@ test(
   },
 );
 
-test('adoption and partial deploy honor priority over array order', { skip: !hasSidecars }, async (t) => {
+test('adoption and partial deploy honor priority over array order', async (t) => {
   const { root, layout, writeLayout, run } = await fixture(t, 'overwrite');
   const imported = JSON.parse(
     run(['import', '--layout', layout, '--local', '--folder', 'priority-world', '--json']).stdout,

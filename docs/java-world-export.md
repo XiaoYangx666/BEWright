@@ -70,4 +70,4 @@ console.log(result);
 
 ## 依赖许可证
 
-当前 TypeScript 写入器只使用 Node 内置 `zlib` 和仓库自己的 NBT 编码适配，不再链接 Rust `anvil-nbt`。`tools/blockwright-world/` 中旧的 `blockwright-java-export` 二进制仅作为迁移对照保留（其 crate 使用 GPL-3.0-or-later），Java 导出流程不会调用它，并会在最后阶段移除。
+当前 TypeScript 写入器只使用 Node 内置 `zlib` 和仓库自己的 NBT 编码适配，不再链接 Rust `anvil-nbt`。旧的 `blockwright-java-export` 二进制与 Rust 工具源码已在最后阶段从仓库移除。

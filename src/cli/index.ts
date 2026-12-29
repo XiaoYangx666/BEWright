@@ -35,7 +35,6 @@ const COMMANDS: Record<string, CommandSpec> = {
   pack: { load: () => import('./commands/pack.js'), run: 'packCommand', help: 'PACK_HELP' },
   blocks: { load: () => import('./commands/blocks.js'), run: 'blocksCommand', help: 'BLOCKS_HELP' },
   registry: { load: () => import('./commands/registry.js'), run: 'registryCommand', help: 'REGISTRY_HELP' },
-  sidecar: { load: () => import('./commands/sidecar.js'), run: 'sidecarCommand', help: 'SIDECAR_HELP' },
   clean: { load: () => import('./commands/clean.js'), run: 'cleanCommand', help: 'CLEAN_HELP' },
 };
 
@@ -58,7 +57,6 @@ Usage: bewright <command> [options]
   pack      create an editable layout and building source .zip
   blocks    search the pinned Bedrock block registry
   registry  regenerate or verify the generated registry data
-  sidecar   build the Rust sidecar binaries
   clean     reclaim cache/artifacts/worlds and old game worlds
 
 Pass a building id, a directory path such as ./my-building, or its manifest.

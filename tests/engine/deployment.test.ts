@@ -1,8 +1,7 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { existsSync } from 'node:fs';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
-import { dirname, join } from 'node:path';
+import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { deserialize, serialize } from 'node:v8';
 import { gunzipSync, gzipSync } from 'node:zlib';
@@ -10,15 +9,12 @@ import test from 'node:test';
 import { minecraftBlock } from '../../src/blocks/registry.js';
 import { Structure } from '../../src/core/structure.js';
 import { WORLD_ROOT } from '../../src/project/paths.js';
-import { sidecarBinary } from '../../src/project/sidecar.js';
 import { readWorldBlocks } from '../../src/targets/bedrock/readback.js';
 import { writeStructureToWorld } from '../../src/targets/bedrock/world.js';
 
-const binaries = ['blockwright-world', 'blockwright-world-init', 'blockwright-world-export'];
-const hasSidecars = binaries.every((name) => existsSync(sidecarBinary(name)));
 const cliPath = fileURLToPath(new URL('../../src/cli/index.ts', import.meta.url));
 
-test('deployment preserves live edits and priority of unselected placements', { skip: !hasSidecars }, async (t) => {
+test('deployment preserves live edits and priority of unselected placements', async (t) => {
   await mkdir(WORLD_ROOT, { recursive: true });
   const root = await mkdtemp(join(WORLD_ROOT, 'deployment-test-'));
   t.after(() => rm(root, { recursive: true, force: true }));
@@ -31,7 +27,6 @@ test('deployment preserves live edits and priority of unselected placements', { 
         cwd: root,
         encoding: 'utf8',
         windowsHide: true,
-        env: { ...process.env, BLOCKWRIGHT_BIN_DIR: dirname(sidecarBinary('blockwright-world')) },
       },
     );
     assert.equal(result.status, status, result.error?.message ?? result.stderr ?? result.stdout);

@@ -1,14 +1,13 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
-import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import test, { type TestContext } from 'node:test';
-import nbt from 'prismarine-nbt';
 import { composeWorldLayout, readWorldLayout } from '../../src/content/world-layout.js';
 import { WORLD_ROOT, within } from '../../src/project/paths.js';
-import { sidecarBinary } from '../../src/project/sidecar.js';
 import { type Vec3 } from '../../src/core/structure.js';
+import { readWorldBlocks } from '../../src/targets/bedrock/readback.js';
 
 async function fixture(t: TestContext) {
   await mkdir(WORLD_ROOT, { recursive: true });
@@ -76,10 +75,8 @@ test('layout composes instances in file order, rotates states, and distinguishes
   );
 });
 
-const reader = sidecarBinary('blockwright-world-export');
-const hasSidecars = [reader, sidecarBinary('blockwright-world'), sidecarBinary('blockwright-world-init')].every(existsSync);
 
-test('layout CLI writes one Bedrock world and overwrites selected cells with one backup per import', { skip: !hasSidecars }, async (t) => {
+test('layout CLI writes one Bedrock world and overwrites selected cells with one backup per import', async (t) => {
   const { file, root } = await fixture(t);
   const cli = (...args: string[]) => JSON.parse(execFileSync(process.execPath, [
     '--conditions=bewright-src', '--import', 'tsx', 'src/cli/index.ts', 'import', '--layout', file, '--json', ...args,
@@ -92,12 +89,10 @@ test('layout CLI writes one Bedrock world and overwrites selected cells with one
   assert.equal(created.placedBlocks, 8);
   assert.equal(created.touchedChunks, 4);
 
-  const output = join(root, 'sample.mcstructure');
   async function blockAt(world: string, [x, y, z]: Vec3) {
-    execFileSync(reader, ['--world', world, '--output', output, '--x', String(x), '--y', String(y), '--z', String(z),
-      '--size-x', '1', '--size-y', '1', '--size-z', '1']);
-    const { structure } = nbt.simplify(nbt.parseUncompressed(await readFile(output), 'little'));
-    return structure.palette.default.block_palette[structure.block_indices[0][0]];
+    const blocks = await readWorldBlocks(world, [{ min: [x, y, z], max: [x + 1, y + 1, z + 1] }]);
+    const state = blocks.get(x, y, z);
+    return state ?? { name: 'minecraft:air', states: {} };
   }
 
   cli('--world', target.dir, '--only', 'overlay', '--skip-air');

@@ -9,7 +9,6 @@ import { exportJavaWorld } from '../../targets/java/world.js';
 import { buildModel, prepareModel } from '../../content/model.js';
 import { WORLD_ROOT, atomicWrite, validateWorldFolderName, within } from '../../project/paths.js';
 import { defaultJavaWorldsDir } from '../../project/config.js';
-import { requireSidecar } from '../../project/sidecar.js';
 import { resolveTilePlan } from '../../content/definition.js';
 import { placementBatches } from '../../content/pipeline.js';
 import { findBuilding } from '../../content/discover.js';
@@ -186,7 +185,7 @@ export async function importCommand(argv: string[]) {
       throw new Error(`Placement anchor must keep world x/z on multiples of 16: ${placement.position}`);
 
   // Prepare once before creating a new world. Dry runs retain their planning-only
-  // semantics: no model build, registry scan, sidecar or world writes.
+  // semantics: no model build, registry scan or world writes.
   const source = !values['dry-run'] && !values.file && loaded && args
     ? buildModel(loaded.definition, args).world : null;
   const world = source && loaded
@@ -206,7 +205,6 @@ export async function importCommand(argv: string[]) {
         console.error(`warning: ${running} is running; writing to a workspace world continues`);
       }
     }
-    requireSidecar('blockwright-world');
   }
 
   let destination: string;

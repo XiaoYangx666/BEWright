@@ -1,0 +1,19 @@
+{
+  "name": "@bewright/leveldb",
+  "version": "0.0.1",
+  "description": "Pure TypeScript read/write snapshot access to Bedrock LevelDB databases",
+  "type": "module",
+  "files": [
+    "dist/"
+  ],
+  "exports": {
+    ".": {
+      "bewright-src": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "engines": {
+    "node": ">=23.6"
+  }
+}

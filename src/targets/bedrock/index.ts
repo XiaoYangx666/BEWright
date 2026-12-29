@@ -1,4 +1,5 @@
 export { exportMcstructure } from './mcstructure.js';
+export { readWorldBlocks } from './readback.js';
 export { readPlainV1 } from './plain-structure.js';
 export { applyModelCopy, stateKey as bedrockStateKey } from './local-edit.js';
 export { inspectWorldRegion, inspectWorldRegionMetadata, renderRegionTopSvg } from './region.js';
@@ -30,7 +31,6 @@ export {
   directStructureStream,
   placeStructureInWorld,
   writeStructureToWorld,
-  cargoExecutable,
   countMcstructureCells,
 } from './world.js';
 export type { DirectStructureStream, WorldPlacement, WorldPlacementResult } from './world.js';

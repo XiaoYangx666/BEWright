@@ -48,7 +48,7 @@ Invoke-WebRequest http://127.0.0.1:4100/screenshot -OutFile artifacts/agent-revi
 
 ## 3. 世界交付（仅在任务包含交付时）
 
-先检查 `blockwright.config.json` 和相关环境变量，选择实际目标版本、存档根与唯一目录名。不要把配置中的个人路径复制成通用默认值。需要 Rust 写入器且 `cache/sidecar/` 缺失时运行 `node dist/cli/index.js sidecar build`。
+先检查 `blockwright.config.json` 和相关环境变量，选择实际目标版本、存档根与唯一目录名。不要把配置中的个人路径复制成通用默认值。Bedrock 存档读写由纯 TypeScript 实现，无需构建 Rust 写入器。
 
 Bedrock 新世界示例；原点、出生点需按建筑调整，下面坐标不是通用建筑推荐值：
 
@@ -84,9 +84,9 @@ Java 保留模型世界坐标，目标目录必须不存在；`import --edition 
 |---|---|
 | 找不到编译入口或工具行为仍旧 | `npm run build`，重新启动 CLI/预览 |
 | 找不到建筑或重复 id | `list --json`，检查 manifest 与内容根；多个内容根是合并发现 |
-| `spawn EPERM` | 区分 launcher、tsx/esbuild、浏览器或 Rust 子进程受限；CLI 优先直接运行 `dist/cli/index.js`，测试仍可能需要可启动子进程的环境 |
+| `spawn EPERM` | 区分 launcher、tsx/esbuild 或浏览器子进程受限；CLI 优先直接运行 `dist/cli/index.js`，测试仍可能需要可启动子进程的环境 |
 | 没有浏览器 | `--no-render` 仅生成网格；截图仍需安装浏览器或设置 `BROWSER_CHANNEL`，不能把网格当成视觉检查 |
 | 修改后截图不变 | 查 `/state` 的 error/revision，再查监听目录；工具源码修改需重编并重启 |
 | 洋红占位或无法导出 | `blocks --name <name>` 或 `blocks --building <id> --report`，逐项看注册表、预览、碰撞及版本转换 |
 | 游戏正在运行、世界已存在 | 关闭对应游戏再写入，或选新的隔离目标；不自动使用 `--force` 或删除旧世界 |
-| 实机方块或坐标异常 | 保留该次参数和报告；已注册部署目标先用 `bewright diff` 比较存档与源码，需要文件级证据时用 `bewright export region`；任意已有世界的小区域用 `bewright inspect region` 只读查看预览和特殊数据标记（[区域检查](region-inspection.md)），逐格比对仍用 `cache/sidecar/` 下的 sidecar（[验收清单](game-acceptance.md)） |
+| 实机方块或坐标异常 | 保留该次参数和报告；已注册部署目标先用 `bewright diff` 比较存档与源码，需要文件级证据时用 `bewright export region`；任意已有世界的小区域用 `bewright inspect region` 只读查看预览和特殊数据标记（[区域检查](region-inspection.md)），逐格比对用 `readWorldBlocks` / `export region`，或按 [验收清单](game-acceptance.md) 记录 |

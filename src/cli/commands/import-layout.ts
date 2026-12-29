@@ -6,7 +6,6 @@ import { composeWorldLayout, isWorldCoordinate, readWorldLayout } from '../../co
 import { CHUNK, type Box } from '../../core/structure.js';
 import { defaultJavaWorldsDir } from '../../project/config.js';
 import { WORLD_ROOT, atomicWrite, validateWorldFolderName, within } from '../../project/paths.js';
-import { requireSidecar } from '../../project/sidecar.js';
 import { createBedrockWorld, defaultMinecraftWorldsDir, minecraftRunning } from '../../targets/bedrock/create.js';
 import { comparePreservation, preservationInfo } from '../../targets/bedrock/preserve.js';
 import { analyzeDirectStructureInWorld, backupWorld, validateDirectStructure, validateWorldDirectory, writeStructureToWorld, type DirectAnalysis } from '../../targets/bedrock/world.js';
@@ -153,7 +152,6 @@ export async function importLayout(options: LayoutImportOptions) {
   } else {
     const running = !within(WORLD_ROOT, destination) && await minecraftRunning();
     if (running) throw new Error(`${running} is running; close it before importing into ${destination}`);
-    requireSidecar('blockwright-world');
     const write = (target: string) => writeStructureToWorld(world, region, {
       world: target, position: region.min, backup: false, skipEmptyChunks: true,
       reportOverwrites: existing, verify: existing && !options['skip-verify'],
@@ -189,7 +187,6 @@ export async function importLayout(options: LayoutImportOptions) {
         report.preservation = { error: error instanceof Error ? error.message : String(error) };
       }
     } else {
-      requireSidecar('blockwright-world-init');
       const parent = resolve(destination, '..');
       await mkdir(parent, { recursive: true });
       const staging = await mkdtemp(join(parent, '.blockwright-layout-'));

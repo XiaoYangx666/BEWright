@@ -7,6 +7,8 @@ import * as workspaceStructure from '@bewright/structure';
 import * as workspacePreview from '@bewright/preview';
 import * as workspaceAuthoring from '@bewright/authoring';
 import * as workspaceWorldJava from '@bewright/world/java';
+import * as workspaceWorldBedrock from '@bewright/world/bedrock';
+import * as workspaceLeveldb from '@bewright/leveldb';
 import * as structureNbt from '@bewright/structure/nbt';
 
 import * as legacyRoot from 'bewright';
@@ -39,6 +41,7 @@ import * as srcMeshCache from '../../src/mesh/cache.js';
 import * as srcTargets from '../../src/targets/index.js';
 import * as srcTargetsViews from '../../src/targets/bedrock/views.js';
 import * as srcTargetsJava from '../../src/targets/java/index.js';
+import * as srcTargetsBedrock from '../../src/targets/bedrock/index.js';
 import * as srcAuthoring from '../../src/authoring/index.js';
 import * as srcAuthoringDefinition from '../../src/content/definition.js';
 
@@ -261,4 +264,19 @@ test('a structure created through one entry round-trips via template APIs with t
   const fromLegacyWorld = workspaceStructure.openMcstructure(legacyBytes).toModel();
   assert.deepEqual(fromLegacyWorld.size, [3, 1, 1]);
   assertTemplateCells(fromLegacyWorld.structure, 'legacy-created structure');
+});
+
+test('workspace LevelDB and Bedrock world entries are wired through the compatibility wrappers', () => {
+  assert.equal(typeof workspaceLeveldb.LevelDb.open, 'function');
+  assert.equal(typeof workspaceLeveldb.createLevelDb, 'function');
+  for (const [entry, mod] of Object.entries({
+    '@bewright/world/bedrock': workspaceWorldBedrock,
+    bewright: legacyRoot,
+    'bewright/targets': legacyTargets,
+    'src/targets/bedrock/index.ts': srcTargetsBedrock,
+  })) {
+    assert.equal(mod.createBedrockWorld, workspaceWorldBedrock.createBedrockWorld, `${entry} createBedrockWorld identity`);
+    assert.equal(mod.readWorldBlocks, workspaceWorldBedrock.readWorldBlocks, `${entry} readWorldBlocks identity`);
+    assert.equal(mod.writeStructureToWorld, workspaceWorldBedrock.writeStructureToWorld, `${entry} writeStructureToWorld identity`);
+  }
 });

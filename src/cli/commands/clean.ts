@@ -2,19 +2,16 @@ import { parseArgs } from 'node:util';
 import { lstat, readdir, readFile, realpath, rm } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { ARTIFACT_ROOT, CACHE_ROOT, PROJECT_ROOT, WORLD_ROOT, within } from '../../project/paths.js';
-import { SIDECAR_CACHE_NAME } from '../../project/sidecar.js';
 import { defaultMinecraftWorldsDir, minecraftRunning } from '../../targets/bedrock/create.js';
 
 export const CLEAN_HELP = `bewright clean [options]
 
 Dry-run by default. Scans rebuildable caches and temporary files under artifacts/.
-Installed Rust binaries are kept unless --sidecar is supplied.
 Worlds are listed only when --worlds or --game is selected.
 
   --apply        actually delete
   --artifacts    include artifacts/
   --worlds       include worlds/
-  --sidecar     include installed Rust binaries under cache/sidecar/
   --game         clean explicitly marked Minecraft worlds instead of project output
   --keep N       keep the newest N BEWright worlds (default 1)
   --no-cache     skip cache/
@@ -28,7 +25,6 @@ export async function cleanCommand(argv: string[]) {
       apply: { type: 'boolean' },
       artifacts: { type: 'boolean' },
       worlds: { type: 'boolean' },
-      sidecar: { type: 'boolean' },
       game: { type: 'boolean' },
       keep: { type: 'string' },
       force: { type: 'boolean' },
@@ -107,8 +103,8 @@ export async function cleanCommand(argv: string[]) {
       .catch(() => false);
   }
   if (values.game) {
-    if (values.artifacts || values.worlds || values.sidecar)
-      throw new Error('--game cannot be combined with --artifacts, --worlds, or --sidecar');
+    if (values.artifacts || values.worlds)
+      throw new Error('--game cannot be combined with --artifacts or --worlds');
     const keep = Number(values.keep ?? '1');
     if (!Number.isSafeInteger(keep) || keep < 0) throw new Error('--keep must be a nonnegative integer');
     gameWorldsDir = await realpath(await defaultMinecraftWorldsDir());
@@ -147,17 +143,15 @@ export async function cleanCommand(argv: string[]) {
       }
     }
   } else {
-    if ((!values['no-cache'] || values.sidecar) && (await lstat(CACHE_ROOT).catch(() => undefined))?.isSymbolicLink())
+    if (!values['no-cache'] && (await lstat(CACHE_ROOT).catch(() => undefined))?.isSymbolicLink())
       throw new Error(`Refusing to scan a linked cache directory: ${CACHE_ROOT}`);
     if (!values['no-cache']) {
       const entries = await readdir(CACHE_ROOT).catch((error: NodeJS.ErrnoException) => {
         if (error.code === 'ENOENT') return [];
         throw error;
       });
-      for (const name of entries.sort())
-        if (name.toLowerCase() !== SIDECAR_CACHE_NAME) await consider(`cache/${name}`, join(CACHE_ROOT, name));
+      for (const name of entries.sort()) await consider(`cache/${name}`, join(CACHE_ROOT, name));
     }
-    if (values.sidecar) await consider('cache/sidecar (Rust 写入器)', join(CACHE_ROOT, SIDECAR_CACHE_NAME));
     if (values.artifacts) await consider('artifacts (工作区产物)', ARTIFACT_ROOT);
     if (values.worlds) await consider('worlds (工作区世界与备份)', WORLD_ROOT);
     if (!values['no-tmp'] && !values.artifacts && (await lstat(ARTIFACT_ROOT).catch(() => undefined))?.isDirectory())

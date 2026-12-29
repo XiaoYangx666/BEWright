@@ -25,10 +25,9 @@ node dist/cli/index.js preview demo-arch --watch
 
 ## 写入世界存档
 
-直接写入世界需要 Rust 写入器。先用 Rust/Cargo 和本机 C/C++ 编译工具构建写入器，再选择目标版本。
+直接写入世界使用纯 TypeScript 实现，不需要 Cargo、Rust 工具链或 sidecar 二进制。
 
 ```sh
-node dist/cli/index.js sidecar build
 node dist/cli/index.js import demo-arch --local
 node dist/cli/index.js import demo-arch --edition java --local
 ```
@@ -58,7 +57,7 @@ node dist/cli/index.js import --layout tour.json --world worlds/bedrock/tour --o
 - **写入**：从建筑模型或多建筑清单生成世界，支持追加已有 Bedrock 存档及按实例重导。
 - **检查**：标准模型诊断、建筑自有 `check()`，以及注册表、预览、碰撞和目标状态转换的分项查询。
 
-方块注册表目标固定为 Bedrock 1.21.60，Java 输出目标固定为 26.1.2 / DataVersion 4790。具体状态是否受支持，以 `node dist/cli/index.js blocks --name <name>` 的当前结果为准。
+方块注册表目标固定为 Bedrock 1.21.60，Java 输出目标固定为 26.1.2 / DataVersion 4790；Bedrock 离线存档读写由纯 TypeScript 的 `@bewright/leveldb` / `@bewright/world/bedrock` 完成。具体状态是否受支持，以 `node dist/cli/index.js blocks --name <name>` 的当前结果为准。
 
 ## 文档入口
 
@@ -70,7 +69,7 @@ Agent 从 [AGENTS.md](AGENTS.md) 开始；完整导航与各文档职责见 [文
 
 ```text
 src/          工具源码和 CLI
-tools/        编译脚本和 Rust 写入器源码
+tools/        构建和打包脚本
 examples/     拱门示例和可复制的建筑项目范本
 tests/        引擎测试
 docs/         使用和开发文档

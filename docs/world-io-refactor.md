@@ -2,7 +2,7 @@
 
 设计与实施计划。目标是全 TypeScript、单仓库多包。当前优先打通建筑、结构文件、预览和布局；Bedrock 离线存档层放到最后做。包名和示例签名暂定，现有入口在迁移期保持兼容。当前命令行为见 [CLI 参考](cli.md)。
 
-**主线是让同一份建筑或模板直接用于预览、导出和组合，后续让地图选区也能接入同一套流程。** 建筑创作与渲染算法保持稳定。Bedrock 存档重写及其验收不阻塞前面的交付；迁移前，现有存档命令继续使用旧实现。停止 Rust 平台包和双后端设计，旧程序只在迁移期间用于既有操作与独立对照。
+**主线是让同一份建筑或模板直接用于预览、导出和组合，后续让地图选区也能接入同一套流程。** 建筑创作与渲染算法保持稳定。阶段 4 已把 Bedrock 存档读写迁入纯 TypeScript，旧 Rust sidecar 已移除；详见 [Bedrock 存档层](bedrock-save-layer.md)。
 
 | 使用方式 | 最少需要做什么 | 无需做什么 |
 |---|---|---|
@@ -109,7 +109,7 @@ if (change.ready) await change.writeCopy(output);
 
 目标为七个库和一个兼容入口。使用 TypeScript 源码、ESM 和类型声明，支持 Bun 与 Node。允许使用运行时提供的文件、流和 zlib 接口。正常开发、构建、安装、发布和 CI 均无需 Cargo、Git fork、平台二进制包或安装脚本编译。
 
-已拆出 `@bewright/core`、`@bewright/blocks`、`@bewright/authoring`、`@bewright/structure`、`@bewright/preview`，Java 新世界导出已迁入 `@bewright/world/java`，旧 `bewright/*` 子路径继续可用。构建同时生成根 `dist/` 和各库 `dist/`，并复制方块注册表；NBT 读写适配位于 `@bewright/structure/nbt`。本地 `file:` 安装继续受支持；`bun run pack:packages [DESTINATION]` 产出七个待发布 tarball，默认写到 `artifacts/packages/`。浏览器预览编排和 Bedrock 存档层仍位于 `src/`。
+已拆出 `@bewright/core`、`@bewright/blocks`、`@bewright/authoring`、`@bewright/structure`、`@bewright/preview`、`@bewright/leveldb` 与 `@bewright/world`（Java 新世界导出入 `@bewright/world/java`，Bedrock 存档层入 `@bewright/world/bedrock`），旧 `bewright/*` 子路径继续可用。构建同时生成根 `dist/` 和各库 `dist/`，并复制方块注册表；NBT 读写适配位于 `@bewright/structure/nbt`。本地 `file:` 安装继续受支持；`bun run pack:packages [DESTINATION]` 产出八个待发布 tarball（七个库加兼容入口），默认写到 `artifacts/packages/`。浏览器预览编排和 CLI 仍在 `src/`，CLI 内 Bedrock 相关文件已是存档层或项目层薄封装。
 
 | 包名提案 | 职责和依赖边界 |
 |---|---|
@@ -119,7 +119,7 @@ if (change.ready) await change.writeCopy(output);
 | `@bewright/structure` | 依赖 core、blocks 和格式库。提供 `.mcstructure` 检查、普通模型编解码、原始字节传递。NBT 读写适配放在独立子路径，供世界格式复用。 |
 | `@bewright/preview` | 依赖 core、blocks。网格、光照、相机、实时网格更新、区域三视图和 SVG。库本身不需要 Three.js 或 Playwright；旧交互页面与截图命令仍由 CLI 编排。 |
 | `@bewright/leveldb` | 只处理字节键值、快照、查询、扫描和受检写入。无 Minecraft 类型、无 NBT，不依赖其他工作区包。 |
-| `@bewright/world` | 依赖 core、blocks、structure；Bedrock 适配使用 leveldb。负责存档格式、选区、预演、应用、回读和新世界发布。Java 独立子入口已实现纯 TypeScript 新世界导出；Bedrock 适配在最后阶段迁入。无建筑工程、渲染器或游戏逻辑。 |
+| `@bewright/world` | 依赖 core、blocks、structure、leveldb。负责存档格式、选区、预演、应用、回读和新世界发布；`java` 与 `bedrock` 独立子入口均已纯 TypeScript 实现。无建筑工程、渲染器或游戏逻辑。 |
 | `bewright` | 保留包名和 `bw`、`bewright` 命令。项目发现、源码加载、布局文件、基线、打包和命令编排；旧子路径转导到各库。其他包不得反向导入此包。 |
 
 单仓库工作区，初期统一版本。旧 `bewright/core` 等只转导相同实现；验收跨包 `Structure` 身份、类型声明和旧源码加载。单独检查打包后的依赖树，避免本地工作区提升依赖掩盖缺包。
@@ -150,7 +150,7 @@ if (change.ready) await change.writeCopy(output);
 | 1. 生成与导出 | 建立工作区，先抽 core、blocks、structure（三个 `0.0.1` 包已拆出）。拆开构建、检查与发布。 | 故意失败的建筑在三个命令均失败且不覆盖旧模板；纯导出不产生网格。17 个模板可检查，13 个普通模板保留空气和 VOID，4 个特殊模板原样传递摘要不变。 |
 | 2. 变换与布局 | 抽出 authoring、preview；统一实例、布局合成及归属。 | 原建筑可编译，预览回归通过。`import`、`deploy`、`diff` 都拒绝 `error` 重叠；覆盖优先级、移走上层、未选实例、旧基线迁移。 |
 | 3. Java 导出 | 迁移 Java 新世界及其 CLI 入口。 | 保留新目录交付和现有命令行为，验证导出结果并隔离加载。 |
-| 4. 最后迁移 Bedrock 存档 | 依次完成离线读取与提取、副本写入、新建世界、原地增量部署及旧 CLI 转接。 | 读取覆盖非空日志、跨层同键、负坐标、跨片和缺失区块；用探针验证 `include` 清除、`skip` 保留。副本交付验证零差异、过期计划、失败清理、源目录不变；`world:deliver` 无布局或部署绑定，候选检查不出图，场内手改拒写，场外探针保留，旧格清除。原地部署验证备份、失败不推进基线和部分失败恢复。完成隔离游戏加载后，在干净环境用 Bun 和 Node 验证无相邻仓库、无 Cargo、无浏览器的非交互交付，再移除 Rust。 |
+| 4. 最后迁移 Bedrock 存档（已完成代码迁移，客户端验收待补） | 离线 LevelDB 读取/写入、Bedrock 适配与 CLI 转接；移除 Rust sidecar、Cargo 构建、缓存路径探测和旧二进制。 | 读取覆盖非空日志、跨层同键、负坐标、跨片和缺失区块；探针验证 `include` 清除、`skip` 保留；副本交付验证零差异、过期计划、失败清理、源目录不变；自动测试、旧 sidecar 独立回读及隔离 BDS 加载已通过，详见 [Bedrock 存档层](bedrock-save-layer.md)。Minecraft 客户端画面与玩家通行仍为未验证项。 |
 
 PartyGames 保留选址、玩法标记、包绑定、测试和 `.mcworld` 打包。只改玩法不重写地图。已有地图流程逐项换用新库，过渡期间不同时维护两套建筑或布局。
 

@@ -265,7 +265,7 @@ node ./node_modules/bewright/dist/cli/index.js import ../my-arch --local
 | `--seed N` | 新世界种子；单建筑 Bedrock/Java 新建世界使用，清单模式缺省取清单的 `seed` |
 | `--spawn x,y,z` | 新世界出生点。Java 默认取建筑声明。Bedrock `--local` 在未旋转且有可用的建筑出生点时换算坐标，否则在平地上从原点向西两格出生。Bedrock 其他模式默认 `0,-60,0` |
 | `--rotation 0\|90\|180\|270` / `--dimension 0\|1\|2` | Bedrock 放置旋转与目标维度；镜像仅公共写入 API 支持，CLI 无 `--mirror` |
-| `--file FILE` | 直接放置已有 `.mcstructure`；sidecar 只接受布局版本 1（v2 文件请用 `--structure-version 1` 重新导出，或改用不带 `--file` 的直接写入） |
+| `--file FILE` | 直接放置已有 `.mcstructure`；只接受布局版本 1（v2 文件请用 `--structure-version 1` 重新导出，或改用不带 `--file` 的直接写入） |
 | `--only ID[,ID...]` | 清单模式：只写入选中的放置项，可重复或逗号分隔 |
 | `--except ID[,ID...]` | 清单模式：排除放置项，可与 `--only` 组合 |
 | `--backup-dir DIR` | 写入已有世界前把整档备份到 DIR，默认放在世界同级的父目录 |
@@ -281,7 +281,7 @@ node ./node_modules/bewright/dist/cli/index.js import ../my-arch --local
 
 单建筑 Java 导入保留模型坐标。需要执行建筑 `check()` 时，先对所用建筑运行 `build`。
 
-> 单建筑 Bedrock **只在追加已有世界（`--world`）时默认逐格回读**；`--skip-verify` 跳过它。新建世界、`--local` 和 `--file` 不回读，写入完成后直接进游戏验收。世界表现异常（方块缺失、围栏/墙连接不对等）需要逐格定位时，用 `cache/sidecar/` 下的 sidecar（如 `blockwright-world-export` / `blockwright-world-diagnose`）把区域回读后自行比对。
+> 单建筑 Bedrock **只在追加已有世界（`--world`）时默认逐格回读**；`--skip-verify` 跳过它。新建世界、`--local` 和 `--file` 不回读，写入完成后直接进游戏验收。世界表现异常（方块缺失、围栏/墙连接不对等）需要逐格定位时，用 `bewright inspect region` 查看区域，或用 `bewright export region` / `readWorldBlocks` 回读后自行比对。
 >
 > 清单模式写入**已有 Bedrock 世界**时默认对比：`worldOverwrites` 列出目标格当前方块与模型不一致的情况（按方块名统计，`matched` 为已经一致的格数，空气不计入覆盖），`verification` 给出写入后的逐格回读，`preservation` 对比 `level.dat` 哈希与玩家记录键。写入时这两份报告来自同一次写入：覆盖统计在写入器读取待合并区块时顺手完成，校验在每批提交后回读该批区块。`--dry-run` 只做分析、不写入；`--skip-verify` 只跳过回读，覆盖统计与保留报告仍生成。对比全程不导出 `.mcstructure`，写入前世界必须处于关闭状态。
 
@@ -316,14 +316,13 @@ node dist/cli/index.js import --layout tour.json --local --folder tour-rebuilt
 node dist/cli/index.js import --layout tour.json --edition java --local --folder tour-java
 ```
 
-清单的 `--dry-run` 会生成组合模型。每项的 `overlaps` 统计覆盖前列实例的格数，顶层的 `explicitAir` 统计最终模型里的显式空气。已有 Bedrock 存档在写入前整档备份一次，写入失败时错误会给出备份路径。Java 需要新存档目录。首次使用清单写入 Bedrock 时，先运行 `node dist/cli/index.js sidecar build` 更新写入器。
+清单的 `--dry-run` 会生成组合模型。每项的 `overlaps` 统计覆盖前列实例的格数，顶层的 `explicitAir` 统计最终模型里的显式空气。已有 Bedrock 存档在写入前整档备份一次，写入失败时错误会给出备份路径。Java 需要新存档目录。Bedrock 写入由纯 TypeScript 存档层完成，无需额外构建步骤。
 
 ## 持续开发已有 Bedrock 地图
 
 用一个具名目标绑定当前工作区中的布局和具体存档。初次接入已有地图时，先确认清单落点与存档对应，再用作为生成参照的源码建立基线。对已有地图，`--adopt` 保留所有现场改动，只记录当前源码各实例的生成结果。
 
 ```powershell
-bewright sidecar build
 bewright target add dev --layout layouts/tour/layout.json --world worlds/bedrock/tour
 bewright diff dev --only east
 bewright deploy dev --adopt
@@ -402,11 +401,10 @@ node dist/cli/index.js pack --layout tour.json --output artifacts/tour.zip --inc
 
 ```powershell
 bewright import --layout ./layout.json --local --dry-run
-bewright sidecar build
 bewright import --layout ./layout.json --local --folder tour-rebuilt
 ```
 
-写入存档时需要对应版本的 Rust 写入器。已构建写入器的工作区可以跳过 `bewright sidecar build`。
+写入存档由纯 TypeScript 的 `@bewright/leveldb` / `@bewright/world/bedrock` 完成，不需要 Rust/Cargo 或额外写入器构建。
 
 ## `bewright blocks`
 
@@ -435,13 +433,6 @@ node dist/cli/index.js registry generate           # 从 minecraft-data 重建 p
 node dist/cli/index.js registry verify             # 导出 gallery + 全部默认状态（v1/v2 各一份）并独立回读
 ```
 
-## `bewright sidecar build`
-
-```powershell
-node dist/cli/index.js sidecar build               # 用 Cargo 编译工具自带的 Rust 源码，安装到工作区 cache/sidecar/
-node dist/cli/index.js sidecar build --debug
-```
-
 ## `bewright clean`
 
 默认 dry-run。`--apply` 会实际删除；仅在清理属于当前任务范围、已核对目标路径时使用，尤其是包含游戏存档的 `--game`。
@@ -451,13 +442,12 @@ node dist/cli/index.js clean               # 统计可重建缓存和 artifacts/
 node dist/cli/index.js clean --apply       # 清理上述范围
 node dist/cli/index.js clean --artifacts --apply
 node dist/cli/index.js clean --worlds      # 另外列出本地世界和备份
-node dist/cli/index.js clean --sidecar     # 另外列出已编译的 Rust 写入器
 node dist/cli/index.js clean --game --keep 1
 node dist/cli/index.js clean --game --keep 1 --force
 node dist/cli/index.js clean --no-cache --no-tmp
 ```
 
-普通 `clean` 保留 `cache/sidecar/` 下的写入器，Cargo 中间文件可重新编译。`--game` 只识别带有效 BEWright 创建标记的世界。`--no-cache` / `--no-tmp` 缩小默认扫描范围；`--force` 允许在 Minecraft 运行时执行 `--game --apply`，只在前述路径已核对时使用。清掉网格缓存后，需要使用旧网格的脚本可重新运行 `build`。
+`--game` 只识别带有效 BEWright 创建标记的世界。`--no-cache` / `--no-tmp` 缩小默认扫描范围；`--force` 允许在 Minecraft 运行时执行 `--game --apply`，只在前述路径已核对时使用。清掉网格缓存后，需要使用旧网格的脚本可重新运行 `build`。
 
 ## 工作区配置
 
@@ -483,7 +473,6 @@ node dist/cli/index.js clean --no-cache --no-tmp
 | `BLOCKWRIGHT_WORLDS_DIR` | Bedrock 存档根的兼容变量；专用变量优先 |
 | `BLOCKWRIGHT_JAVA_WORLDS_DIR` | Java `saves` 目录 |
 | `BLOCKWRIGHT_BEDROCK_WORLDS_DIR` | Bedrock `minecraftWorlds` 专用存档根 |
-| `BLOCKWRIGHT_BIN_DIR` | 指定写入器二进制目录，覆盖工作区与工具自带的 `cache/sidecar/` 查找 |
 | `BROWSER_CHANNEL` | `chrome` / `msedge` / `chromium` |
 | `BLOCKWRIGHT_DEBUG` | 打印错误堆栈 |
 

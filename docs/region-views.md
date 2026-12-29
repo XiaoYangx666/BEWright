@@ -52,7 +52,7 @@ renderRegionViews(
 
 ## 实现说明
 
-- 只读：不写世界、不调用 sidecar 写入、不依赖 Playwright 浏览器或大型图形框架。
+- 只读：不写世界、不依赖 Playwright 浏览器或大型图形框架。
 - 取景使用 `src/preview/camera.ts` 的 `planPreviewCamera`，体素网格使用 `src/mesh/mesher.ts` 的 `mesh`，切片与去顶通过复制区域内可见单元到临时 `Structure` 完成，不修改输入 `blocks`。
 - 图片编码使用 Node 内置 `zlib`，无额外依赖；`encodePng` 也由本模块导出，便于复用同一 PNG 写出逻辑。
 

@@ -1,15 +1,14 @@
+import { existsSync } from 'node:fs';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync } from 'node:fs';
 import { chmod, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
-import { dirname, join, resolve } from 'node:path';
+import { join, resolve } from 'node:path';
 import test from 'node:test';
 import nbt from 'prismarine-nbt';
 import { minecraftBlock } from '../../src/blocks/registry.js';
 import { editCommand } from '../../src/cli/commands/edit.js';
 import { Structure } from '../../src/core/structure.js';
-import { sidecarBinary } from '../../src/project/sidecar.js';
 import { createBedrockWorld } from '../../src/targets/bedrock/create.js';
 import {
   applyLocalEdit,
@@ -23,8 +22,6 @@ import { inspectWorldRegionMetadata } from '../../src/targets/bedrock/region.js'
 import { readWorldBlocks } from '../../src/targets/bedrock/readback.js';
 import { placeStructureInWorld, writeStructureToWorld } from '../../src/targets/bedrock/world.js';
 
-const binaries = ['blockwright-world', 'blockwright-world-init', 'blockwright-world-export'];
-const hasSidecars = binaries.every((name) => existsSync(sidecarBinary(name)));
 
 async function sha256(path: string) {
   return createHash('sha256').update(await readFile(path)).digest('hex');
@@ -33,17 +30,13 @@ async function sha256(path: string) {
 async function fixtureRoot(t: test.TestContext, name: string) {
   await mkdir(resolve('cache'), { recursive: true });
   const root = await mkdtemp(join(resolve('cache'), `${name}-`));
-  const previous = process.env.BLOCKWRIGHT_BIN_DIR;
-  process.env.BLOCKWRIGHT_BIN_DIR = dirname(sidecarBinary('blockwright-world'));
   t.after(async () => {
-    if (previous === undefined) delete process.env.BLOCKWRIGHT_BIN_DIR;
-    else process.env.BLOCKWRIGHT_BIN_DIR = previous;
     await rm(root, { recursive: true, force: true });
   });
   return root;
 }
 
-test('model copies: non-aligned install, sparse replace, drift rejection and replay', { skip: !hasSidecars }, async t => {
+test('model copies: non-aligned install, sparse replace, drift rejection and replay',  async t => {
   const root = await fixtureRoot(t, 'model-copy');
   const { world } = await createBedrockWorld({
     parentDir: root, name: 'Model', folderName: 'source', spawn: [0, -60, 0], seed: 1,
@@ -66,7 +59,7 @@ test('model copies: non-aligned install, sparse replace, drift rejection and rep
 
 test(
   'local edit: dry-run diff, fresh-copy apply, readback/protect check and idempotent repeat',
-  { skip: !hasSidecars },
+
   async (t) => {
     const root = await fixtureRoot(t, 'local-edit-flow');
     const created = await createBedrockWorld({
@@ -174,7 +167,7 @@ test(
   },
 );
 
-test('local edit refuses edit-region special data while preserving protected special data', { skip: !hasSidecars }, async (t) => {
+test('local edit refuses edit-region special data while preserving protected special data',  async (t) => {
   const root = await fixtureRoot(t, 'local-edit-special');
   const created = await createBedrockWorld({
     parentDir: root,
@@ -259,7 +252,7 @@ test('local edit refuses edit-region special data while preserving protected spe
   assert.equal(blocks.get(32, -55, 32)?.name, 'minecraft:chest');
 });
 
-test('local edit rejects source symlinks/non-regular files and never cleans pre-existing output', { skip: !hasSidecars }, async (t) => {
+test('local edit rejects source symlinks/non-regular files and never cleans pre-existing output',  async (t) => {
   const root = await fixtureRoot(t, 'local-edit-unsafe');
   const created = await createBedrockWorld({
     parentDir: root,
@@ -313,7 +306,7 @@ test('local edit rejects source symlinks/non-regular files and never cleans pre-
 
 test(
   'local edit removes only its own partially copied output on mid-copy failure',
-  { skip: !hasSidecars },
+
   async (t) => {
     if (process.getuid?.() === 0) return;
     const root = await fixtureRoot(t, 'local-edit-copy-failure');
@@ -356,7 +349,7 @@ test(
   },
 );
 
-test('edit command dry-run prints JSON and does not create output', { skip: !hasSidecars }, async (t) => {
+test('edit command dry-run prints JSON and does not create output',  async (t) => {
   const root = await fixtureRoot(t, 'local-edit-cli');
   const created = await createBedrockWorld({
     parentDir: root,

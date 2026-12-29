@@ -1,29 +1,21 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { existsSync } from 'node:fs';
 import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
-import { dirname, join, resolve } from 'node:path';
+import { join, resolve } from 'node:path';
 import test from 'node:test';
 import nbt from 'prismarine-nbt';
 import { AIR, Structure, type Box, type Vec3 } from '../../src/core/structure.js';
 import { minecraftBlock as b } from '../../src/blocks/registry.js';
-import { sidecarBinary } from '../../src/project/sidecar.js';
 import { createBedrockWorld } from '../../src/targets/bedrock/create.js';
 import { exportMcstructure } from '../../src/targets/bedrock/mcstructure.js';
 import { readWorldBlocks } from '../../src/targets/bedrock/readback.js';
 import { placeStructureInWorld, writeStructureToWorld } from '../../src/targets/bedrock/world.js';
 
-const binaries = ['blockwright-world', 'blockwright-world-init', 'blockwright-world-export'];
-const hasSidecars = binaries.every((name) => existsSync(sidecarBinary(name)));
 
 async function fixtureRoot(t: test.TestContext, name: string) {
   await mkdir(resolve('cache'), { recursive: true });
   const root = await mkdtemp(join(resolve('cache'), `${name}-`));
-  const previous = process.env.BLOCKWRIGHT_BIN_DIR;
-  process.env.BLOCKWRIGHT_BIN_DIR = dirname(sidecarBinary('blockwright-world'));
   t.after(async () => {
-    if (previous === undefined) delete process.env.BLOCKWRIGHT_BIN_DIR;
-    else process.env.BLOCKWRIGHT_BIN_DIR = previous;
     await rm(root, { recursive: true, force: true });
   });
   return root;
@@ -49,7 +41,6 @@ async function makeWorld(root: string, name = 'world') {
 
 test(
   'unaligned plain v1 placement pads with VOID, keeps explicit air, handles negative coords and preserves source',
-  { skip: !hasSidecars },
   async (t) => {
     const root = await fixtureRoot(t, 'unaligned-plain');
     const created = await makeWorld(root);
@@ -102,7 +93,6 @@ test(
 
 test(
   'unaligned placement explicitly refuses entities, block_position_data, secondary layers, v2 and transforms',
-  { skip: !hasSidecars },
   async (t) => {
     const root = await fixtureRoot(t, 'unaligned-refuse');
     const created = await makeWorld(root);

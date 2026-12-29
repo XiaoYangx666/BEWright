@@ -1,13 +1,10 @@
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
-import { existsSync } from 'node:fs';
 import { lstat, mkdir, mkdtemp, readFile, rm, symlink } from 'node:fs/promises';
-import { dirname, join, resolve } from 'node:path';
+import { join, resolve } from 'node:path';
 import test from 'node:test';
 import { inspectCommand } from '../../src/cli/commands/inspect.js';
 import { block, Structure } from '../../src/core/structure.js';
 import { minecraftBlock } from '../../src/blocks/registry.js';
-import { sidecarBinary } from '../../src/project/sidecar.js';
 import { createBedrockWorld } from '../../src/targets/bedrock/create.js';
 import { inspectWorldRegion, renderRegionTopSvg } from '../../src/targets/bedrock/region.js';
 import { readWorldBlocks } from '../../src/targets/bedrock/readback.js';
@@ -99,17 +96,11 @@ test(
   },
 );
 
-const binaries = ['blockwright-world', 'blockwright-world-init', 'blockwright-world-export'];
-const hasSidecars = binaries.every((name) => existsSync(sidecarBinary(name)));
 
-test('inspect region writes a read-only report and SVG for an isolated world', { skip: !hasSidecars }, async (t) => {
+test('inspect region writes a read-only report and SVG for an isolated world', async (t) => {
   await mkdir(resolve('cache'), { recursive: true });
   const root = await mkdtemp(join(resolve('cache'), 'region-inspect-test-'));
-  const previousBin = process.env.BLOCKWRIGHT_BIN_DIR;
-  process.env.BLOCKWRIGHT_BIN_DIR = dirname(sidecarBinary('blockwright-world'));
   t.after(async () => {
-    if (previousBin === undefined) delete process.env.BLOCKWRIGHT_BIN_DIR;
-    else process.env.BLOCKWRIGHT_BIN_DIR = previousBin;
     await rm(root, { recursive: true, force: true });
   });
 
@@ -197,14 +188,10 @@ test('inspect region writes a read-only report and SVG for an isolated world', {
   );
 });
 
-test('region inspection reads the requested dimension and returns world-coordinate blocks', { skip: !hasSidecars }, async (t) => {
+test('region inspection reads the requested dimension and returns world-coordinate blocks', async (t) => {
   await mkdir(resolve('cache'), { recursive: true });
   const root = await mkdtemp(join(resolve('cache'), 'region-dimension-test-'));
-  const previousBin = process.env.BLOCKWRIGHT_BIN_DIR;
-  process.env.BLOCKWRIGHT_BIN_DIR = dirname(sidecarBinary('blockwright-world'));
   t.after(async () => {
-    if (previousBin === undefined) delete process.env.BLOCKWRIGHT_BIN_DIR;
-    else process.env.BLOCKWRIGHT_BIN_DIR = previousBin;
     await rm(root, { recursive: true, force: true });
   });
 
@@ -252,11 +239,5 @@ test('region inspection reads the requested dimension and returns world-coordina
     assert.equal((await readWorldBlocks(created.world, [region], dimension)).get(32, 10, 32)?.name, name);
   }
 
-  const unsupported = spawnSync(
-    sidecarBinary('blockwright-world-export'),
-    ['--world', created.world, '--blocks-stdin', '--dimension', '3'],
-    { input: '[]', encoding: 'utf8', windowsHide: true },
-  );
-  assert.notEqual(unsupported.status, 0);
-  assert.match(unsupported.stderr, /unsupported dimension 3/);
+  await assert.rejects(() => readWorldBlocks(created.world, [region], 3), /dimension must be/);
 });

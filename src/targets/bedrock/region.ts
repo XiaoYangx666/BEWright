@@ -5,8 +5,8 @@ import {
   type RegionSecondaryLayerMarker,
   type RegionUnsupportedMarker,
 } from '@bewright/preview/region-svg';
+import { inspectWorldRegionMetadata as inspectMetadata, type RegionInspection } from '@bewright/world/bedrock';
 import { assertBox, type Box, type State, type Structure, type Vec3 } from '../../core/structure.js';
-import { requireSidecar, runSidecarJson } from '../../project/sidecar.js';
 import { readWorldBlocks } from './readback.js';
 import { validateWorldDirectory } from './world.js';
 
@@ -20,21 +20,7 @@ export type RegionChunkSummary = {
   records: Record<string, number>;
 };
 
-export type RegionSidecarInspection = {
-  ok: boolean;
-  dimension: number;
-  min: Vec3;
-  max: Vec3;
-  size: Vec3;
-  chunks: RegionChunkSummary[];
-  recordCounts: Record<string, number>;
-  entities: RegionEntityMarker[];
-  blockEntities: RegionBlockEntityMarker[];
-  pendingTicks: { chunk: [number, number]; count: number }[];
-  hardcodedSpawnAreas: { chunk: [number, number]; count: number }[];
-  secondaryLayers: RegionSecondaryLayerMarker[];
-  unsupported: RegionUnsupportedMarker[];
-};
+export type RegionSidecarInspection = RegionInspection;
 
 export type RegionInspectionReport = {
   version: 1;
@@ -83,40 +69,7 @@ export async function inspectWorldRegionMetadata(
   region: Box,
   dimension = 0,
 ): Promise<RegionSidecarInspection> {
-  assertBox(region);
-  if (!Number.isInteger(dimension) || ![0, 1, 2].includes(dimension))
-    throw new Error('dimension must be 0 (Overworld), 1 (Nether), or 2 (End)');
-  const path = await validateWorldDirectory(world);
-  const size: Vec3 = [
-    region.max[0] - region.min[0],
-    region.max[1] - region.min[1],
-    region.max[2] - region.min[2],
-  ];
-  const result = await runSidecarJson<RegionSidecarInspection>(
-    requireSidecar('blockwright-world-export'),
-    [
-      '--world',
-      path,
-      '--inspect',
-      '--x',
-      String(region.min[0]),
-      '--y',
-      String(region.min[1]),
-      '--z',
-      String(region.min[2]),
-      '--size-x',
-      String(size[0]),
-      '--size-y',
-      String(size[1]),
-      '--size-z',
-      String(size[2]),
-      '--dimension',
-      String(dimension),
-    ],
-    'World region inspection (run "bewright sidecar build" if the binary is out of date)',
-  );
-  if (result.dimension !== dimension) throw new Error('World region inspection returned a different dimension');
-  return result;
+  return await inspectMetadata(world, region, dimension);
 }
 
 /** Read-only extraction of an existing world region plus its preview/markers. */
@@ -145,7 +98,7 @@ export async function inspectWorldRegion(
   const path = await validateWorldDirectory(world);
   const [blocks, metadata] = await Promise.all([
     readWorldBlocks(path, [region], dimension),
-    inspectWorldRegionMetadata(path, region, dimension),
+    inspectMetadata(path, region, dimension),
   ]);
 
   const palette = new Map<string, { name: string; states: State['states']; count: number; key: string }>();
@@ -191,6 +144,5 @@ export async function inspectWorldRegion(
     recordCounts: metadata.recordCounts,
   };
   const svg = renderRegionTopSvg(blocks, region, report.markers);
-  // In-memory world-coordinate model for previews/views; never serialized into `report`.
   return { report, svg, blocks };
 }

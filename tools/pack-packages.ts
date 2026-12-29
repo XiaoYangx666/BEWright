@@ -16,7 +16,7 @@ type Manifest = {
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const destination = resolve(process.argv[2] ?? join(root, 'artifacts', 'packages'));
-const packageRoots = ['core', 'blocks', 'authoring', 'structure', 'preview', 'world'].map((name) =>
+const packageRoots = ['core', 'blocks', 'authoring', 'structure', 'preview', 'leveldb', 'world'].map((name) =>
   join(root, 'packages', name),
 );
 const sources = await Promise.all(

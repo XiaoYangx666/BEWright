@@ -1,7 +1,7 @@
 {
   "name": "@bewright/world",
   "version": "0.0.1",
-  "description": "BEWright world-format adapters; Java Anvil new-world export",
+  "description": "BEWright world-format adapters for Java Anvil and Bedrock LevelDB saves",
   "type": "module",
   "files": [
     "dist/"
@@ -26,11 +26,22 @@
       "bewright-src": "./src/java/blocks.ts",
       "types": "./dist/java/blocks.d.ts",
       "import": "./dist/java/blocks.js"
+    },
+    "./bedrock": {
+      "bewright-src": "./src/bedrock/index.ts",
+      "types": "./dist/bedrock/index.d.ts",
+      "import": "./dist/bedrock/index.js"
+    },
+    "./bedrock/*": {
+      "bewright-src": "./src/bedrock/*.ts",
+      "types": "./dist/bedrock/*.d.ts",
+      "import": "./dist/bedrock/*.js"
     }
   },
   "dependencies": {
     "@bewright/blocks": "workspace:*",
     "@bewright/core": "workspace:*",
+    "@bewright/leveldb": "workspace:*",
     "@bewright/structure": "workspace:*"
   },
   "engines": {

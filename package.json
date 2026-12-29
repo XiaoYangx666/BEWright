@@ -9,10 +9,7 @@
     "dist/",
     "docs/",
     "packages/*/package.json",
-    "packages/*/dist/",
-    "tools/blockwright-world/Cargo.toml",
-    "tools/blockwright-world/Cargo.lock",
-    "tools/blockwright-world/src/"
+    "packages/*/dist/"
   ],
   "bin": {
     "bewright": "./dist/cli/index.js",
@@ -89,6 +86,7 @@
     "@bewright/authoring": "file:./packages/authoring",
     "@bewright/blocks": "file:./packages/blocks",
     "@bewright/core": "file:./packages/core",
+    "@bewright/leveldb": "file:./packages/leveldb",
     "@bewright/preview": "file:./packages/preview",
     "@bewright/structure": "file:./packages/structure",
     "@bewright/world": "file:./packages/world",

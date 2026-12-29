@@ -18,6 +18,7 @@ Agent 从根目录 [AGENTS.md](../AGENTS.md) 开始，再按任务读取。本�
 | [通用区域三视图](region-views.md) | 任意模型的等距、去顶内部与立面切片 PNG 渲染、坐标与颜色约定 |
 | [已有世界局部修改](local-edit.md) | `edit region` 的规格、dry-run、新副本修改、回读验证与幂等 |
 | [Java 导出](java-world-export.md) | 新世界输出路径、坐标与版本边界是什么？ |
+| [Bedrock 存档层](bedrock-save-layer.md) | 纯 TypeScript LevelDB/世界读写实现什么、省略什么、如何验证，性能如何？ |
 | [游戏验收](game-acceptance.md) | 怎样记录实际加载、外观和通行结果？ |
 | [TODO](todo.md) | 已确认的框架缺陷、检查覆盖缺口与修复验收要求是什么？ |
 

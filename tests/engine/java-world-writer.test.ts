@@ -26,8 +26,6 @@ async function readRegionChunk(path: string, cx: number, cz: number) {
 test('Java exporter writes multiple chunks per region and negative region coordinates', async () => {
   const root = join(tmpdir(), `bewright-java-writer-${process.pid}-${Date.now()}`);
   const output = join(root, 'world');
-  const previousBin = process.env.BLOCKWRIGHT_BIN_DIR;
-  process.env.BLOCKWRIGHT_BIN_DIR = join(root, 'no-sidecar-here');
   try {
     const world = new Structure();
     world.set(0, 0, 0, block('stone'));
@@ -115,8 +113,6 @@ test('Java exporter writes multiple chunks per region and negative region coordi
     );
     assert.ok(!(await readdir(root)).some((name) => name.includes('.blockwright-tmp-')), 'no temp directory remains');
   } finally {
-    if (previousBin === undefined) delete process.env.BLOCKWRIGHT_BIN_DIR;
-    else process.env.BLOCKWRIGHT_BIN_DIR = previousBin;
     await rm(root, { recursive: true, force: true });
   }
 });
