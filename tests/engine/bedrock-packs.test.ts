@@ -5,6 +5,7 @@ import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import nbt from 'prismarine-nbt';
 import { collisionBoxes, loadBedrockBehaviorPack, minecraftBlock, Structure, type Box } from 'bewright';
+import { unloadBedrockBehaviorPack } from '@bewright/blocks/bedrock-pack';
 import { BedrockTextures, TexturedMesh } from '../../src/mesh/bedrock-textures.js';
 import { mesh } from '../../src/mesh/mesher.js';
 import { exportMcstructure } from '../../src/targets/bedrock/mcstructure.js';
@@ -87,6 +88,7 @@ test('behavior-pack states survive Bedrock export and select their resource-pack
 
   assert.throws(() => minecraftBlock('fixtures:pack_test'), /Unknown Bedrock/);
   loadBedrockBehaviorPack(join(root, 'bp'));
+  t.after(() => unloadBedrockBehaviorPack(join(root, 'bp')));
   const active = minecraftBlock('fixtures:pack_test', {
     'minecraft:cardinal_direction': 'west',
     'fixtures:lit': true,

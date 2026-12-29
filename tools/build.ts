@@ -1,4 +1,4 @@
-#!/usr/bin/env node
+#!/usr/bin/env bun
 // Compile the CLI and libraries together so they can all resolve workspace
 // source even when there are no previously built declarations on disk.
 import { execFileSync } from 'node:child_process';
@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url';
 
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
 const tsc = join(root, 'node_modules', 'typescript', 'bin', 'tsc');
-if (!existsSync(tsc)) throw new Error(`TypeScript not found at ${tsc}; run npm ci first`);
+if (!existsSync(tsc)) throw new Error(`TypeScript not found at ${tsc}; run bun install first`);
 
 const cache = join(root, 'cache');
 await mkdir(cache, { recursive: true });
@@ -40,4 +40,4 @@ try {
   await rm(staging, { recursive: true, force: true });
 }
 
-console.log('Built the CLI and workspace libraries. Run: node dist/cli/index.js <command>');
+console.log('Built the CLI and workspace libraries. Run: bun dist/cli/index.js <command> (or node dist/cli/index.js <command>)');

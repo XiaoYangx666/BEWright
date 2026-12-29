@@ -178,6 +178,13 @@ export function loadBedrockBehaviorPack(path: string | URL): void {
   roots.add(root);
 }
 
+/** Remove block definitions previously registered from a behavior pack directory. */
+export function unloadBedrockBehaviorPack(path: string | URL): void {
+  const root = resolve(path instanceof URL ? fileURLToPath(path) : path);
+  for (const [name, block] of blocks) if (block.source === root) blocks.delete(name);
+  roots.delete(root);
+}
+
 export const customBehaviorPacks = () => [...roots];
 export const customBlock = (name: string) => blocks.get(name);
 export const customBlockFingerprint = (name: string) => blocks.get(name)?.fingerprint;

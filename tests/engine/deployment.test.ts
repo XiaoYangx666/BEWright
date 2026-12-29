@@ -11,19 +11,17 @@ import { Structure } from '../../src/core/structure.js';
 import { WORLD_ROOT } from '../../src/project/paths.js';
 import { readWorldBlocks } from '../../src/targets/bedrock/readback.js';
 import { writeStructureToWorld } from '../../src/targets/bedrock/world.js';
+import { cliSourceArgs } from './helpers/cli-runner.js';
 
 const cliPath = fileURLToPath(new URL('../../src/cli/index.ts', import.meta.url));
 
-test('deployment preserves live edits and priority of unselected placements', async (t) => {
+test('deployment preserves live edits and priority of unselected placements', { timeout: 30_000 }, async (t) => {
   await mkdir(WORLD_ROOT, { recursive: true });
   const root = await mkdtemp(join(WORLD_ROOT, 'deployment-test-'));
   t.after(() => rm(root, { recursive: true, force: true }));
   const world = join(root, 'worlds', 'bedrock', 'tour');
   const run = (args: string[], status = 0, error?: RegExp) => {
-    const result = spawnSync(
-      process.execPath,
-      ['--conditions=bewright-src', '--import', import.meta.resolve('tsx'), cliPath, ...args],
-      {
+    const result = spawnSync(process.execPath, cliSourceArgs(cliPath, args), {
         cwd: root,
         encoding: 'utf8',
         windowsHide: true,

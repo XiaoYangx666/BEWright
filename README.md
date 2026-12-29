@@ -6,20 +6,22 @@ Minecraft 程序化建筑工具链：**生成 → 预览 → 导出或写入 Jav
 
 ## 快速开始
 
-从 GitHub 克隆仓库。需要 Node.js 23.6 或更新版本。
+从 GitHub 克隆仓库。开发与日常使用推荐 [Bun](https://bun.sh) 1.5.0+（无需 Node.js / npm）；已编译的 CLI 和 SDK 也兼容 Node.js 23.6+。
 
 ```sh
 git clone https://github.com/XiaoYangx666/BEWright.git
 cd BEWright
-npm ci
-npm run build
-node dist/cli/index.js build demo-arch
-node dist/cli/index.js preview demo-arch --watch
+bun install
+bun run build
+bun dist/cli/index.js build demo-arch
+bun dist/cli/index.js preview demo-arch --watch
 ```
+
+> Node.js 兼容：编译完成后，也可使用 `node dist/cli/index.js <command>` 运行 CLI 或在 Node.js 23.6+ 中使用已构建的 SDK。
 
 打开预览命令打印的本地地址，即可查看仓库自带的拱门示例。需要导出 Bedrock 结构文件时，在构建命令末尾加 `--export`。
 
-运行 `node dist/cli/index.js init starter` 可在 `buildings/starter/` 创建自己的建筑。已有建筑时，可以放入 `buildings/` 或向命令传入其目录路径。加载建筑会执行目录中的 JS 或 TS，使用可信来源。默认每座建筑的预览、结构文件和本地存档都放在自己的 `output/` 下；配置 `outputRoot` 后改为该目录下的分类子目录。建筑可连同所需的共享模块一起分享。[创作入门](docs/authoring-guide.md)
+运行 `bun dist/cli/index.js init starter` 可在 `buildings/starter/` 创建自己的建筑。已有建筑时，可以放入 `buildings/` 或向命令传入其目录路径。加载建筑会执行目录中的 JS 或 TS，使用可信来源。默认每座建筑的预览、结构文件和本地存档都放在自己的 `output/` 下；配置 `outputRoot` 后改为该目录下的分类子目录。建筑可连同所需的共享模块一起分享。[创作入门](docs/authoring-guide.md)
 
 需要持续开发一张地图时，可复制 [建筑项目范本](examples/building-project/README.md)。范本包含一个可预览的小建筑和地图布局，使用 `src/` 管理源码、`dist/` 收集产物、`cache/` 保存缓存，并提供首次导入和后续差量部署的命令。
 
@@ -28,8 +30,8 @@ node dist/cli/index.js preview demo-arch --watch
 直接写入世界使用纯 TypeScript 实现，不需要 Cargo、Rust 工具链或 sidecar 二进制。
 
 ```sh
-node dist/cli/index.js import demo-arch --local
-node dist/cli/index.js import demo-arch --edition java --local
+bun dist/cli/index.js import demo-arch --local
+bun dist/cli/index.js import demo-arch --edition java --local
 ```
 
 示例存档分别位于 `examples/demo-arch/output/bedrock-worlds/` 和 `examples/demo-arch/output/java-worlds/`，可以复制到对应版本的游戏存档目录。[世界写入流程](docs/agent-workflows.md)
@@ -39,14 +41,14 @@ node dist/cli/index.js import demo-arch --edition java --local
 按下方链接将清单示例保存为 `tour.json`，也可以写入自己的建筑 ID、参数、落点和朝向。先用 `--dry-run` 查看生成范围和重叠，再执行导入。清单模式的 `--local` 把存档写到工作区的 `worlds/bedrock/` 或 `worlds/java/`。 [清单示例与参数](docs/cli.md#用清单导入多个建筑)
 
 ```powershell
-node dist/cli/index.js import --layout tour.json --local --folder tour --dry-run
-node dist/cli/index.js import --layout tour.json --local --folder tour
-node dist/cli/index.js import --layout tour.json --world worlds/bedrock/tour --only east
+bun dist/cli/index.js import --layout tour.json --local --folder tour --dry-run
+bun dist/cli/index.js import --layout tour.json --local --folder tour
+bun dist/cli/index.js import --layout tour.json --world worlds/bedrock/tour --only east
 ```
 
 最后一条只重导清单中 ID 为 `east` 的实例，写入前会备份 Bedrock 存档。重建整张地图时复用清单，换一个 `--folder` 生成新存档。
 
-分享可编辑的地图源码时，运行 `node dist/cli/index.js pack --layout tour.json`。ZIP 包含清单、引用的建筑和可静态解析的本地模块，解压后可以修改并用 BEWright 重建。[源码打包](docs/cli.md#bewright-pack---layout-file)
+分享可编辑的地图源码时，运行 `bun dist/cli/index.js pack --layout tour.json`。ZIP 包含清单、引用的建筑和可静态解析的本地模块，解压后可以修改并用 BEWright 重建。[源码打包](docs/cli.md#bewright-pack---layout-file)
 
 ## 能力
 
@@ -57,7 +59,7 @@ node dist/cli/index.js import --layout tour.json --world worlds/bedrock/tour --o
 - **写入**：从建筑模型或多建筑清单生成世界，支持追加已有 Bedrock 存档及按实例重导。
 - **检查**：标准模型诊断、建筑自有 `check()`，以及注册表、预览、碰撞和目标状态转换的分项查询。
 
-方块注册表目标固定为 Bedrock 1.21.60，Java 输出目标固定为 26.1.2 / DataVersion 4790；Bedrock 离线存档读写由纯 TypeScript 的 `@bewright/leveldb` / `@bewright/world/bedrock` 完成。具体状态是否受支持，以 `node dist/cli/index.js blocks --name <name>` 的当前结果为准。
+方块注册表目标固定为 Bedrock 1.21.60，Java 输出目标固定为 26.1.2 / DataVersion 4790；Bedrock 离线存档读写由纯 TypeScript 的 `@bewright/leveldb` / `@bewright/world/bedrock` 完成。具体状态是否受支持，以 `bun dist/cli/index.js blocks --name <name>` 的当前结果为准。
 
 ## 文档入口
 
@@ -75,10 +77,10 @@ tests/        引擎测试
 docs/         使用和开发文档
 ```
 
-工具运行时使用 `dist/` 和 `cache/`。建筑交付文件在各自的 `output/`，`artifacts/` 用于历史交付和显式指定的输出。`npm run build` 重新生成 `dist/`，`bewright clean` 可预览缓存的清理范围。
+工具运行时使用 `dist/` 和 `cache/`。建筑交付文件在各自的 `output/`，`artifacts/` 用于历史交付和显式指定的输出。`bun run build` 重新生成 `dist/`，`bewright clean` 可预览缓存的清理范围。
 
 ## 验证边界
 
-`npm run check` 执行类型检查与引擎测试。模型检查、外观预览、世界写入和游戏验收分别记录。无头静态截图使用 SwiftShader，交互预览使用浏览器可用的 WebGL 后端。
+`bun run check` 执行类型检查（`bun check --no-script`）与引擎测试（`bun test --conditions=bewright-src tests/engine`）。模型检查、外观预览、世界写入和游戏验收分别记录。无头静态截图使用 SwiftShader，交互预览使用浏览器可用的 WebGL 后端。
 
 预览不模拟完整游戏物理、流体更新或 Minecraft 材质包。缺少当前世界的实机证据时，状态保持“游戏内未验证”。

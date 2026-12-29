@@ -4,6 +4,7 @@ import { spawnSync } from 'node:child_process';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { cliSourceArgs } from './helpers/cli-runner.js';
 import test, { type TestContext } from 'node:test';
 import { WORLD_ROOT, within } from '../../src/project/paths.js';
 import { readWorldBlocks } from '../../src/targets/bedrock/readback.js';
@@ -75,10 +76,7 @@ async function fixture(
     );
   await writeLayout(conflict);
   const run = (args: string[], status = 0) => {
-    const result = spawnSync(
-      process.execPath,
-      ['--conditions=bewright-src', '--import', import.meta.resolve('tsx'), cliPath, ...args],
-      {
+    const result = spawnSync(process.execPath, cliSourceArgs(cliPath, args), {
         cwd: root,
         encoding: 'utf8',
         windowsHide: true,

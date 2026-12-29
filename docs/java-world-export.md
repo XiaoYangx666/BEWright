@@ -24,9 +24,9 @@ Java 新世界导出由 `@bewright/world/java` 的纯 TypeScript 实现完成，
 命令行导出（推荐）：
 
 ```powershell
-node dist/cli/index.js export demo-arch --edition java --name "拱门" --seed 71329
-node dist/cli/index.js import demo-arch --edition java --world "D:\Minecraft\saves\NewWorld"  # 目录必须不存在
-node dist/cli/index.js import demo-arch --edition java --local  # 写到建筑的 output/java-worlds/
+bun dist/cli/index.js export demo-arch --edition java --name "拱门" --seed 71329
+bun dist/cli/index.js import demo-arch --edition java --world "D:\Minecraft\saves\NewWorld"  # 目录必须不存在
+bun dist/cli/index.js import demo-arch --edition java --local  # 写到建筑的 output/java-worlds/
 ```
 
 独立导出默认保存在建筑的 `output/java-worlds/<id>/`；配置 `outputRoot` 时改到 `<outputRoot>/java-worlds/<id>/`。`--world` 在 Java 分支表示新输出目录。

@@ -219,13 +219,15 @@ ModelCheckSummary { status, executed, severity, counts, diagnostics }
 
 ## 运行方式（为什么先编译）
 
-`bun run build`（或原有的 `npm run build`，入口 `tools/build.mjs`）用 TypeScript 编译工作区源码，输出到根 `dist/` 和各包 `dist/`，并复制方块注册表 JSON。之后 CLI 用纯 `node` 运行：
+`bun run build`（入口 `tools/build.ts`）用 TypeScript 编译工作区源码，输出到根 `dist/` 和各包 `dist/`，并复制方块注册表 JSON。日常开发与 CLI 优先用 Bun 运行，编译产物同时兼容 Node.js 23.6+：
 
 ```
+bun dist/cli/index.js <command>
+# 或在 Node.js 环境中：
 node dist/cli/index.js <command>
 ```
 
-编译入口避免 CLI 运行时依赖 `tsx` / esbuild 的子进程与管道。npm 安装的 `bewright` 直接使用 `dist/cli/index.js`。
+编译入口避免 CLI 运行时依赖 `tsx` / esbuild 的子进程与管道。安装后的 `bewright` 直接使用 `dist/cli/index.js`。
 
 仓库内使用 `file:` 依赖，其他本地项目仍可用 `file:../BEWright` 安装兼容包。`bun run pack:packages [DESTINATION]` 构建待发布的根包和六个库的 tarball，默认写入 `artifacts/packages/`。这些包用版本号声明相互依赖；发布前试装时，用测试项目的 `overrides` 将所需的 `@bewright/*` 依赖指向对应的本地 tarball。各工作区包不得反向导入根包 `bewright`。
 
@@ -237,7 +239,7 @@ node dist/cli/index.js <command>
 ".": { "bewright-src": "./src/index.ts", "types": "./dist/index.d.ts", "import": "./dist/index.js" }
 ```
 
-`npm test` 带 `--conditions=bewright-src`，让测试与建筑都走 `src/` 及工作区包源码，避免 src/dist 双实例导致 `instanceof` 失效。
+`bun run test` 带 `--conditions=bewright-src`，让测试与建筑都走 `src/` 及工作区包源码，避免 src/dist 双实例导致 `instanceof` 失效。`bun run typecheck` 使用 `bun check --no-script`。锁文件统一为 `bun.lock`。
 
 ## Bedrock 存档层
 
@@ -283,7 +285,7 @@ tests/engine/      引擎测试（IR、注册表、网格、相机、导出、Le
 tests/fixtures/  独立测试夹具
 ```
 
-`npm test` 运行引擎测试，`npm run check` 先做类型检查再运行引擎测试。
+`bun run test` 运行引擎测试，`bun run check` 先做类型检查再运行引擎测试。
 
 ### 群落施工边界
 

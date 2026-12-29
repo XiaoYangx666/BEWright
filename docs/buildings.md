@@ -142,9 +142,9 @@ BEWright 读取行为包的状态声明和常用放置 traits，校验状态后�
 声明视图通过 CLI 使用：
 
 ```powershell
-node dist/cli/index.js preview <id> --list                 # 列出声明视图
-node dist/cli/index.js preview <id> --view-name <name>     # 用该视图的机位与配色渲染
-node dist/cli/index.js preview <id> --all-views            # 一次渲染全部
+bun dist/cli/index.js preview <id> --list                 # 列出声明视图
+bun dist/cli/index.js preview <id> --view-name <name>     # 用该视图的机位与配色渲染
+bun dist/cli/index.js preview <id> --all-views            # 一次渲染全部
 ```
 
 未显式传 `--style` 时，视图自己的 `style` 会叠加在 `natural` 之上；传了 `--style contrast` 则叠加在 `contrast` 之上。视图的 `build`（例如剖切或参数变体）同样会被使用。
@@ -190,7 +190,7 @@ check: ({ world, model, args, inspect, diagnostics, surfaces, protection, bounds
 }
 ```
 
-`check` 由 `bewright build`、`bewright check` 等显式命令执行；`npm test` 只运行仓库内的引擎测试，不会自动发现并检查所有外部建筑。上下文里 `world/model/args/inspect/diagnostics` 是基础字段，其余新增字段都是可选：
+`check` 由 `bewright build`、`bewright check` 等显式命令执行；`bun run test` 只运行仓库内的引擎测试，不会自动发现并检查所有外部建筑。上下文里 `world/model/args/inspect/diagnostics` 是基础字段，其余新增字段都是可选：
 
 | 字段 | 用途 |
 |---|---|
@@ -211,7 +211,7 @@ check: ({ world, model, args, inspect, diagnostics, surfaces, protection, bounds
 这些来源合并发现，同一清单只加载一次。不同清单若声明同一个 `id`，按 id 查找会报错。传目录或清单路径可直接选择对应建筑，适合比较两个版本。配置中的相对路径从配置文件所在目录解析。
 
 ```powershell
-node dist/cli/index.js list --content D:\mc-buildings --detailed
+bun dist/cli/index.js list --content D:\mc-buildings --detailed
 $env:BLOCKWRIGHT_CONTENT_PATH = 'D:\mc-buildings;E:\more-buildings'
 node ./node_modules/bewright/dist/cli/index.js build ../mc-buildings/my-arch
 node ./node_modules/bewright/dist/cli/index.js preview ../mc-buildings/my-arch/blockwright.building.json --watch

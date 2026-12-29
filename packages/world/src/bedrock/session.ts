@@ -1,7 +1,6 @@
-import { cp, lstat, mkdir, mkdtemp, readFile, readdir, realpath, rename, rm, stat, writeFile } from 'node:fs/promises';
-import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path';
-import { createHash, randomUUID } from 'node:crypto';
-import { isDeepStrictEqual } from 'node:util';
+import { cp, lstat, mkdir, mkdtemp, realpath, rename, rm } from 'node:fs/promises';
+import { dirname, join, resolve } from 'node:path';
+import { randomUUID } from 'node:crypto';
 import { placeStructure } from '@bewright/blocks';
 import { validateBlockState } from '@bewright/blocks/registry';
 import {
@@ -15,22 +14,42 @@ import {
   type Vec3,
 } from '@bewright/core';
 import { LevelDb, LevelDbError } from '@bewright/leveldb';
-import { exportMcstructure, type McstructureFormatVersion } from '@bewright/structure';
 import { chunkHasLegacyTerrain, readChunkRecords } from './chunk.js';
 import { stateFromPaletteState, type ChunkPosKey } from './common.js';
 import { equalLocalEditState, localEditStateKey } from './model-diff.js';
-import { preservationInfo } from './preserve.js';
+import { isWithin, resolveGuardPath } from './path-guard.js';
 import { inspectWorldRegionMetadata, type RegionInspection } from './region.js';
+import {
+  ExtractedAsset,
+  saveTemplate,
+  type ExtractOptions,
+  type PlaceAssetOptions,
+  type PlacedAsset,
+  type SaveTemplateOptions,
+} from './session-asset.js';
+import {
+  captureSourceIdentity,
+  sameSourceIdentity,
+  type DbFileIdentity,
+  type SourceIdentity,
+} from './source-identity.js';
 import { parseSubchunk, type ParsedBlockStorage } from './subchunk.js';
 import { validateWorldDirectory, writeStructureToWorld } from './world.js';
 
-export type SourceIdentity = Readonly<{
-  path: string;
-  levelDatSha256: string | null;
-  playerKeyCount: number;
-  current: string | null;
-  dbFiles: readonly Readonly<{ name: string; size: number }>[];
-}>;
+export {
+  captureSourceIdentity,
+  ExtractedAsset,
+  sameSourceIdentity,
+  saveTemplate,
+};
+export type {
+  DbFileIdentity,
+  ExtractOptions,
+  PlaceAssetOptions,
+  PlacedAsset,
+  SaveTemplateOptions,
+  SourceIdentity,
+};
 
 export type ChunkCoverage = Readonly<{
   total: number;
@@ -91,39 +110,6 @@ export type BedrockPlan = Readonly<{
   samples: readonly BedrockChangeSample[];
   unverified: readonly string[];
   writeCopy(output: string): Promise<BedrockWriteCopyResult>;
-}>;
-
-export type ExtractOptions = {
-  /** Must be explicit: include covered air cells as AIR, or skip them (VOID). */
-  air: 'include' | 'skip';
-  /** Allow extracting primary blocks when entities/block entities/secondary layers exist. */
-  allowLossy?: boolean;
-  /** Policy when a chunk in the box is missing from the offline snapshot. */
-  missingChunks?: 'void' | 'air' | 'error';
-};
-
-export type PlaceAssetOptions = {
-  at: Vec3;
-  dimension?: number;
-  rotation?: Rotation;
-  mirror?: Mirror;
-  anchor?: Vec3;
-  id?: string;
-  priority?: number;
-};
-
-export type SaveTemplateOptions = {
-  formatVersion?: McstructureFormatVersion;
-};
-
-export type PlacedAsset = Readonly<{
-  id: string;
-  dimension: number;
-  bounds: Box;
-  asset: ExtractedAsset;
-  forEachCell(visit: (x: number, y: number, z: number, state: State) => void): void;
-  localToWorld(pos: Vec3): Vec3;
-  worldToLocal(pos: Vec3): Vec3;
 }>;
 
 export type OverlayOperation = Readonly<{
@@ -211,33 +197,6 @@ function chunkCoordsForBox(box: Box, dimension: number): ChunkPosKey[] {
   for (let cx = minCx; cx <= maxCx; cx++)
     for (let cz = minCz; cz <= maxCz; cz++) result.push({ x: cx, z: cz, dimension });
   return result;
-}
-
-function isWithin(root: string, candidate: string): boolean {
-  const rel = relative(resolve(root), resolve(candidate));
-  return rel === '' || (!rel.startsWith('../') && !rel.startsWith('..\\') && rel !== '..' && !isAbsolute(rel));
-}
-
-async function resolveGuardPath(target: string): Promise<string> {
-  const missing: string[] = [];
-  let current = resolve(target);
-  for (;;) {
-    let exists = true;
-    try {
-      await lstat(current);
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
-      exists = false;
-    }
-    if (exists) {
-      const real = await realpath(current);
-      return resolve(real, ...missing);
-    }
-    const parent = dirname(current);
-    if (parent === current) throw new Error(`Cannot resolve path: ${target}`);
-    missing.unshift(basename(current));
-    current = parent;
-  }
 }
 
 function cloneState(state: State): State {
@@ -439,100 +398,6 @@ function unionBox(boxes: readonly Box[]): Box {
     }
   }
   return { min, max };
-}
-
-function computeIdentitySync(worldPath: string, files: { name: string; size: number }[], current: string | null, info: { levelDatSha256: string | null; playerKeyCount: number }): SourceIdentity {
-  return Object.freeze({
-    path: worldPath,
-    levelDatSha256: info.levelDatSha256,
-    playerKeyCount: info.playerKeyCount,
-    current,
-    dbFiles: Object.freeze(files.map((f) => Object.freeze({ name: f.name, size: f.size }))),
-  });
-}
-
-export async function captureSourceIdentity(worldPath: string): Promise<SourceIdentity> {
-  const valid = await validateWorldDirectory(worldPath);
-  const preserve = await preservationInfo(valid);
-  const currentRaw = await readFile(join(valid, 'db', 'CURRENT'), 'utf8').catch(() => null);
-  const entries = await readdir(join(valid, 'db'));
-  const files: { name: string; size: number }[] = [];
-  for (const name of entries.sort()) {
-    const s = await stat(join(valid, 'db', name)).catch(() => undefined);
-    if (s?.isFile()) files.push({ name, size: s.size });
-  }
-  const levelHash = preserve.levelDatSha256 ?? (await readFile(join(valid, 'level.dat')).then((b) => createHash('sha256').update(b).digest('hex')).catch(() => null));
-  return computeIdentitySync(valid, files, currentRaw === null ? null : currentRaw.trim(), {
-    levelDatSha256: levelHash,
-    playerKeyCount: preserve.players?.length ?? 0,
-  });
-}
-
-/** Snapshot of an immutable extracted region asset. */
-export class ExtractedAsset {
-  readonly structure: Structure;
-  readonly bounds: Box;
-  readonly size: Vec3;
-  readonly air: 'include' | 'skip';
-  readonly losses: readonly string[];
-  readonly source?: Readonly<{ path: string; dimension: number; box: Box }>;
-
-  constructor(options: {
-    structure: Structure;
-    bounds: Box;
-    air: 'include' | 'skip';
-    losses?: readonly string[];
-    source?: { path: string; dimension: number; box: Box };
-  }) {
-    assertBox(options.bounds);
-    this.structure = options.structure;
-    this.bounds = cloneBox(options.bounds);
-    this.size = boxSize(options.bounds);
-    this.air = options.air;
-    this.losses = Object.freeze([...(options.losses ?? [])]);
-    this.source = options.source
-      ? Object.freeze({ path: options.source.path, dimension: options.source.dimension, box: cloneBox(options.source.box) })
-      : undefined;
-  }
-
-  place(options: PlaceAssetOptions): PlacedAsset {
-    const dimension = normalizeDimension(options.dimension ?? this.source?.dimension);
-    const id = options.id ?? 'asset';
-    const layer = placeStructure(this.structure, this.bounds, {
-      id,
-      priority: options.priority ?? 0,
-      at: options.at,
-      rotation: options.rotation ?? 0,
-      mirror: options.mirror ?? 'none',
-      anchor: options.anchor,
-    });
-    return Object.freeze({
-      id: layer.id,
-      dimension,
-      bounds: cloneBox(layer.bounds),
-      asset: this,
-      forEachCell: (visit: (x: number, y: number, z: number, state: State) => void) => layer.forEachCell(visit),
-      localToWorld: (pos: Vec3) => layer.localToWorld(pos),
-      worldToLocal: (pos: Vec3) => layer.worldToLocal(pos),
-    });
-  }
-
-  async saveTemplate(filePath: string, options: SaveTemplateOptions = {}): Promise<void> {
-    await saveTemplate(this, filePath, options);
-  }
-}
-
-export async function saveTemplate(
-  asset: ExtractedAsset,
-  filePath: string,
-  options: SaveTemplateOptions = {},
-): Promise<void> {
-  const bytes = exportMcstructure(asset.structure, asset.bounds, {
-    formatVersion: options.formatVersion ?? 1,
-  });
-  const target = resolve(filePath);
-  await mkdir(dirname(target), { recursive: true });
-  await writeFile(target, bytes);
 }
 
 export type PatchEntry = Readonly<{
@@ -860,7 +725,7 @@ function makePlan(options: {
 
       // Re-verify source identity before copying to reject stale plans.
       const currentIdentity = await captureSourceIdentity(options.source.path);
-      if (!isDeepStrictEqual(currentIdentity, options.source)) {
+      if (!sameSourceIdentity(currentIdentity, options.source)) {
         throw new Error(`Source world changed since planning (stale plan): ${options.source.path}`);
       }
 
@@ -897,11 +762,16 @@ function makePlan(options: {
           placedBlocks = result.placedBlocks;
           touchedChunks = result.touchedChunks;
         }
-        // Re-check source world was untouched.
+        // Re-check source world was untouched and output path is still free before commit.
         const afterIdentity = await captureSourceIdentity(options.source.path);
-        if (!isDeepStrictEqual(afterIdentity, options.source)) {
+        if (!sameSourceIdentity(afterIdentity, options.source)) {
           throw new Error(`Source world changed during copy write: ${options.source.path}`);
         }
+        const conflictNow = await lstat(outputAbs).catch((error) => {
+          if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
+          throw error;
+        });
+        if (conflictNow) throw new Error(`Output path appeared during copy write: ${outputAbs}`);
         await rename(staging, outputAbs);
       } catch (error) {
         await rm(staging, { recursive: true, force: true }).catch(() => undefined);
@@ -1045,7 +915,7 @@ export class BedrockWorld {
     let unchangedCells = 0;
     let airClears = 0;
 
-    if (!isDeepStrictEqual(source, patch.area.source)) {
+    if (!sameSourceIdentity(source, patch.area.source)) {
       blockers.push({
         code: 'stale-source',
         message: 'source world changed since area was read',

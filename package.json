@@ -68,18 +68,19 @@
     }
   },
   "scripts": {
-    "build": "node tools/build.mjs",
-    "prepack": "node tools/build.mjs",
+    "build": "bun tools/build.ts",
+    "prepack": "bun run build",
     "pack:packages": "bun run build && bun tools/pack-packages.ts",
-    "check": "npm run typecheck && npm test",
-    "typecheck": "tsc --noEmit",
+    "check": "bun run typecheck && bun run test",
+    "typecheck": "bun check --no-script",
     "format": "prettier --write \"{src,packages}/**/*.ts\"",
     "format:check": "prettier --check \"{src,packages}/**/*.ts\"",
-    "test": "node --conditions=bewright-src --import tsx --test \"tests/engine/**/*.test.ts\"",
-    "test:engine": "npm test",
-    "bewright": "node dist/cli/index.js"
+    "test": "bun test --conditions=bewright-src tests/engine",
+    "test:engine": "bun run test",
+    "bewright": "bun dist/cli/index.js"
   },
   "engines": {
+    "bun": ">=1.5.0",
     "node": ">=23.6"
   },
   "dependencies": {

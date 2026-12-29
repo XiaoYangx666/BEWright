@@ -69,6 +69,7 @@ export {
   ExtractedAsset,
   openBedrock,
   overlay,
+  sameSourceIdentity,
   saveTemplate,
 } from './session.js';
 export type {
@@ -80,6 +81,7 @@ export type {
   BedrockPlanStats,
   BedrockWriteCopyResult,
   ChunkCoverage,
+  DbFileIdentity,
   ExclusiveOperation,
   ExclusiveOptions,
   ExtractOptions,

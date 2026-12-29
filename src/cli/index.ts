@@ -2,11 +2,11 @@
 import { readFile } from 'node:fs/promises';
 import { EXIT, UsageError } from './errors.js';
 
-// The compiled dist build runs on plain Node, which strips TypeScript types but
-// does not remap `./foo.js` to `foo.ts`. Building content lives outside dist,
-// so register the retry hook. Under tsx (source entry) or Bun the hook is
-// unnecessary, and Bun does not implement node:module registerHooks.
-if (import.meta.url.endsWith('.js') && !('bun' in process.versions)) {
+// Compiled dist builds on plain Node need the retry hook to remap `./foo.js`
+// to `foo.ts` and fall back to this install for external buildings. Under Bun,
+// register the runtime plugin fallback in both compiled and source entry modes
+// so external buildings without a local BEWright install can resolve imports.
+if (import.meta.url.endsWith('.js') || 'bun' in process.versions) {
   const { registerContentResolution } = await import('./resolve-hooks.js');
   registerContentResolution();
 }

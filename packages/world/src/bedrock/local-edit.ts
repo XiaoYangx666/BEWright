@@ -1,13 +1,13 @@
 import { constants } from 'node:fs';
 import { copyFile, lstat, mkdir, readFile, readdir, realpath, rm } from 'node:fs/promises';
-import { basename, dirname, join, resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { validateBlockState } from '@bewright/blocks/registry';
 import { AIR, assertBox, block, contains, Structure, type Box, type State, type Vec3 } from '@bewright/core';
-import { relative, isAbsolute } from 'node:path';
 import { equalLocalEditState, forEachModelDifference, localEditStateKey } from './model-diff.js';
+import { isWithin, resolveGuardPath } from './path-guard.js';
 import { readWorldBlocks } from './readback.js';
-import { inspectWorldRegionMetadata, type RegionInspection as RegionSidecarInspection } from './region.js';
+import { inspectWorldRegionMetadata, type RegionInspection } from './region.js';
 import { validateDirectStructure, validateWorldDirectory, writeStructureToWorld } from './world.js';
 
 export { localEditStateKey as stateKey };
@@ -49,12 +49,12 @@ export type NormalizedLocalEditSpec = {
 };
 
 type SpecialMarkers = {
-  entities: RegionSidecarInspection['entities'];
-  blockEntities: RegionSidecarInspection['blockEntities'];
-  pendingTicks: RegionSidecarInspection['pendingTicks'];
-  hardcodedSpawnAreas: RegionSidecarInspection['hardcodedSpawnAreas'];
-  secondaryLayers: RegionSidecarInspection['secondaryLayers'];
-  unsupported: RegionSidecarInspection['unsupported'];
+  entities: RegionInspection['entities'];
+  blockEntities: RegionInspection['blockEntities'];
+  pendingTicks: RegionInspection['pendingTicks'];
+  hardcodedSpawnAreas: RegionInspection['hardcodedSpawnAreas'];
+  secondaryLayers: RegionInspection['secondaryLayers'];
+  unsupported: RegionInspection['unsupported'];
 };
 
 export type LocalEditPlan = {
@@ -100,11 +100,6 @@ export type LocalEditReport = LocalEditPlan & {
 };
 
 const compareText = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
-
-function within(root: string, candidate: string) {
-  const rel = relative(resolve(root), resolve(candidate));
-  return rel === '' || (!rel.startsWith('..' + '/') && !rel.startsWith('..' + '\\') && rel !== '..' && !isAbsolute(rel));
-}
 
 function normalizeState(state: State, label: string): NormalizedLocalEditState {
   const entries = Object.entries(state.states).sort(([a], [b]) => compareText(a, b));
@@ -214,7 +209,7 @@ function stateFromBlocks(blocks: Structure, position: Vec3): State {
   return blocks.get(...position) ?? AIR;
 }
 
-function markerSummary(metadata: RegionSidecarInspection): SpecialMarkers {
+function markerSummary(metadata: RegionInspection): SpecialMarkers {
   return {
     entities: metadata.entities,
     blockEntities: metadata.blockEntities,
@@ -255,32 +250,8 @@ async function resolveNewOutputTarget(sourceReal: string, output: string) {
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
   }
-  const missing: string[] = [];
-  let current = dirname(resolvedOutput);
-  for (;;) {
-    let exists = true;
-    try {
-      await lstat(current);
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
-      exists = false;
-    }
-    if (exists) break;
-    const parent = dirname(current);
-    if (parent === current) throw new Error(`Cannot resolve output parent: ${current}`);
-    missing.unshift(basename(current));
-    current = parent;
-  }
-  let realParent: string;
-  try {
-    realParent = await realpath(current);
-  } catch (error) {
-    throw new Error(
-      `Cannot resolve output parent ${current}: ${error instanceof Error ? error.message : String(error)}`,
-    );
-  }
-  const outputTarget = resolve(realParent, ...missing, basename(resolvedOutput));
-  if (within(sourceReal, outputTarget) || outputTarget === sourceReal)
+  const outputTarget = await resolveGuardPath(resolvedOutput);
+  if (isWithin(sourceReal, outputTarget))
     throw new Error('Output copy must be outside the read-only source world');
   return { output: resolvedOutput, outputTarget };
 }
@@ -550,7 +521,7 @@ async function applyPrepared(prepared: PreparedLocalEdit): Promise<LocalEditRepo
   const createdOutput = true;
   try {
     const createdReal = await realpath(writeRoot);
-    if (createdReal !== writeRoot || within(prepared.sourceReal, createdReal) || createdReal === prepared.sourceReal)
+    if (createdReal !== writeRoot || isWithin(prepared.sourceReal, createdReal))
       throw new Error('Output copy resolved to an unsafe location after creation');
     for (const entry of prepared.sourceEntries) {
       const destination = join(writeRoot, entry.rel);
@@ -558,7 +529,7 @@ async function applyPrepared(prepared: PreparedLocalEdit): Promise<LocalEditRepo
       else await copyFile(join(prepared.sourceReal, entry.rel), destination, constants.COPYFILE_EXCL);
     }
     const copiedReal = await realpath(writeRoot);
-    if (copiedReal !== writeRoot || within(prepared.sourceReal, copiedReal) || copiedReal === prepared.sourceReal)
+    if (copiedReal !== writeRoot || isWithin(prepared.sourceReal, copiedReal))
       throw new Error('Output copy write location changed after copy');
     let writer: LocalEditReport['writer'] = null;
     if (toChange.length) {

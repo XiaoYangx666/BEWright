@@ -7,16 +7,16 @@
 
 ```powershell
 # 1) 批量核对拟用方块支持（registry / preview / collision / bedrock / java）
-node dist/cli/index.js blocks --names stone_bricks,calcite,spruce_log,glass,lantern --compact
+bun dist/cli/index.js blocks --names stone_bricks,calcite,spruce_log,glass,lantern --compact
 
 # 2) 创建初始建筑（默认生成 buildings/<id>/building.mts 与清单）
-node dist/cli/index.js init my-pavilion
+bun dist/cli/index.js init my-pavilion
 
 # 3) 生成并执行构件 + 建筑检查
-node dist/cli/index.js build my-pavilion
+bun dist/cli/index.js build my-pavilion
 
 # 4) 渲染全部声明视角（未装 Chrome 时自动回退到 Playwright Chromium）
-node dist/cli/index.js preview my-pavilion --all-views
+bun dist/cli/index.js preview my-pavilion --all-views
 ```
 
 ## 2. 最小完整示例

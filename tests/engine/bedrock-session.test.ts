@@ -1,8 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
+import { cliSourceArgs } from './helpers/cli-runner.js';
 import { createHash } from 'node:crypto';
-import { mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { mkdtemp, readdir, readFile, rm, stat, utimes, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { promisify } from 'node:util';
@@ -10,11 +11,13 @@ import { minecraftBlock as b } from '@bewright/blocks/registry';
 import { AIR, Structure, type Box } from '@bewright/core';
 import { openMcstructure } from '@bewright/structure';
 import {
+  captureSourceIdentity,
   createBedrockWorld,
   exclusive,
   openBedrock,
   overlay,
   readWorldBlocks,
+  sameSourceIdentity,
   saveTemplate,
   writeStructureToWorld,
 } from '@bewright/world/bedrock';
@@ -270,13 +273,13 @@ test('exclusive enforces whole-box previous state and empty clearance', async ()
   }
 });
 
-test('unified world CLI commands create, inspect, extract, place, and edit', async () => {
+test('unified world CLI commands create, inspect, extract, place, and edit', { timeout: 30_000 }, async () => {
   const root = await mkdtemp(join(tmpdir(), 'bewright-world-cli-'));
   const cli = join(process.cwd(), 'src', 'cli', 'index.ts');
   const execFileAsync = promisify(execFile);
   const run = async (args: string[]) => {
     try {
-      const { stdout, stderr } = await execFileAsync('bun', ['--conditions=bewright-src', cli, ...args]);
+      const { stdout, stderr } = await execFileAsync(process.execPath, cliSourceArgs(cli, args));
       return { code: 0, stdout, stderr };
     } catch (error) {
       const err = error as { code?: number; stdout?: string; stderr?: string };
@@ -401,6 +404,53 @@ test('unified world CLI commands create, inspect, extract, place, and edit', asy
     ]);
     assert.equal(editApply.code, 0, editApply.stderr);
     assert.equal((await readWorldBlocks(editedDir, [{ min: [0, 64, 0], max: [2, 65, 2] }], 0)).get(0, 64, 0)?.name, 'minecraft:gold_block');
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test('source identity detects same-size in-place db edits even with restored timestamps', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'bewright-session-tamper-'));
+  try {
+    const worldPath = await makeWorld(root);
+    const dbDir = join(worldPath, 'db');
+    const sideFile = join(dbDir, '000099.ldb');
+    await writeFile(sideFile, Buffer.from('0123456789abcdef'));
+
+    const beforeStat = await stat(sideFile);
+    const beforeBytes = await readFile(sideFile);
+
+    const world = await openBedrock(worldPath);
+    const area = await world.read({ dimension: 0, box: { min: [0, 64, 0], max: [4, 66, 4] } });
+    const beforeIdentity = await captureSourceIdentity(worldPath);
+    const beforeFile = beforeIdentity.dbFiles.find((f) => f.name === '000099.ldb');
+    assert.equal(beforeFile?.digestMode, 'full');
+    assert.ok(beforeFile?.sha256);
+
+    const patch = area.edit();
+    patch.set([0, 0, 0], b('gold_block'));
+    const plan = await world.plan(patch);
+    assert.equal(plan.ready, true);
+
+    // Flip a single byte in-place (same file size) and restore atime/mtime.
+    const tampered = Buffer.from(beforeBytes);
+    tampered[0] = tampered[0]! ^ 0xff;
+    await writeFile(sideFile, tampered);
+    await utimes(sideFile, beforeStat.atime, beforeStat.mtime);
+
+    const afterIdentity = await captureSourceIdentity(worldPath);
+    assert.equal(sameSourceIdentity(beforeIdentity, afterIdentity), false);
+
+    const outDir = join(root, 'tampered-copy');
+    await assert.rejects(() => plan.writeCopy(outDir), /stale plan|changed since planning/i);
+
+    const entries = await readdir(root);
+    assert.equal(
+      entries.some((name) => name.startsWith('.bewright-copy-')),
+      false,
+      'rejected writeCopy must not leave staging directories behind',
+    );
+    assert.equal(entries.includes('tampered-copy'), false);
   } finally {
     await rm(root, { recursive: true, force: true });
   }

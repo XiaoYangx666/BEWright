@@ -4,6 +4,7 @@ import { existsSync } from 'node:fs';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { cliSourceArgs } from './helpers/cli-runner.js';
 import test, { type TestContext } from 'node:test';
 import nbt from 'prismarine-nbt';
 import { AIR, Structure, block, type Box } from '@bewright/core';
@@ -92,10 +93,7 @@ async function fixture(t: TestContext) {
   };
 
   const run = (args: string[], status = 0) => {
-    const result = spawnSync(
-      process.execPath,
-      ['--conditions=bewright-src', '--import', import.meta.resolve('tsx'), cliPath, ...args],
-      { cwd: root, encoding: 'utf8', windowsHide: true },
+    const result = spawnSync(process.execPath, cliSourceArgs(cliPath, args), { cwd: root, encoding: 'utf8', windowsHide: true },
     );
     assert.equal(result.status, status, result.error?.message ?? result.stderr ?? result.stdout);
     return result;

@@ -21,7 +21,7 @@ async function generate() {
   // minecraft-data is a devDependency (447 MB): load it only for this command
   // so a production install can still run the rest of the CLI.
   const { default: minecraftData } = await import('minecraft-data').catch(() => {
-    throw new Error('bewright registry generate needs the minecraft-data devDependency; run npm ci');
+    throw new Error('bewright registry generate needs the minecraft-data devDependency; run bun install');
   });
   const data: any = minecraftData('bedrock_' + TARGET.gameVersion);
   const decode = (states: any) =>

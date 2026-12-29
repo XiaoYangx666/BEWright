@@ -30,7 +30,14 @@ function dependencies(sources: readonly string[]): string[] {
       return [join(directory, '..', 'package.json'), ...sourceFiles(directory)];
     }),
     join(TOOL_ROOT, 'package.json'),
-    ...[join(TOOL_ROOT, 'package-lock.json'), join(PROJECT_ROOT, 'package-lock.json')].filter(existsSync),
+    ...[
+      join(TOOL_ROOT, 'bun.lock'),
+      join(PROJECT_ROOT, 'bun.lock'),
+      join(TOOL_ROOT, 'bun.lockb'),
+      join(PROJECT_ROOT, 'bun.lockb'),
+      join(TOOL_ROOT, 'package-lock.json'),
+      join(PROJECT_ROOT, 'package-lock.json'),
+    ].filter(existsSync),
     ...sources,
   ];
 }
@@ -50,7 +57,7 @@ function fingerprint(files: readonly string[], inputs: Readonly<Record<string, s
 /**
  * Cache a self-contained, deterministic generation stage. `sources` must list
  * every building file that can affect this stage. The active framework runtime
- * and available npm lockfiles are included automatically. Edits to later building
+ * and available lockfiles (bun.lock / bun.lockb / package-lock.json) are included automatically. Edits to later building
  * stages do not invalidate this stage. Corrupt or stale cache data is rebuilt.
  */
 export function cachedStructureStage(request: Readonly<{

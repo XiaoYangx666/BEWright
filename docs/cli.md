@@ -3,12 +3,12 @@
 先把工具编译成 `dist/`，之后用纯 `node` 运行（不依赖 `tsx`/esbuild）：
 
 ```powershell
-bun run build  # 或原有的 npm run build
-node dist/cli/index.js <command> [options]  # 仓库内推荐，不需要全局安装
+bun run build
+bun dist/cli/index.js <command> [options]  # 仓库内推荐，不需要全局安装
 # 可选 npm link 后使用 bewright
 ```
 
-`bewright` 直接执行 `dist/cli/index.js`。在源码仓库使用前先执行 `bun run build`（或 `npm run build`）。
+`bewright` 直接执行 `dist/cli/index.js`。在源码仓库使用前先执行 `bun run build`。
 `npm link` 是指向本仓库的全局符号链接，无需反复 link；修改工具 `src/` 或 `packages/*/src/` 后仍需重新构建，常驻预览需重启。建筑 TS 在运行时加载。
 
 构建会同时生成 CLI 与 `@bewright/core`、`@bewright/blocks`、`@bewright/authoring`、`@bewright/structure`、`@bewright/preview`、`@bewright/world` 的编译产物，原有 `bewright/*` 入口继续可用。见[工作区构建与打包](architecture.md#运行方式为什么先编译)。
@@ -26,10 +26,10 @@ node dist/cli/index.js <command> [options]  # 仓库内推荐，不需要全局�
 列出所有内容根里发现的建筑。
 
 ```powershell
-node dist/cli/index.js list                # id / name / editions / 来源 / 路径
-node dist/cli/index.js list --detailed         # 额外加载入口，显示 views 与 params
-node dist/cli/index.js list --json
-node dist/cli/index.js list --content D:\mc-buildings
+bun dist/cli/index.js list                # id / name / editions / 来源 / 路径
+bun dist/cli/index.js list --detailed         # 额外加载入口，显示 views 与 params
+bun dist/cli/index.js list --json
+bun dist/cli/index.js list --content D:\mc-buildings
 ```
 
 ## `bewright check <building>`
@@ -37,11 +37,11 @@ node dist/cli/index.js list --content D:\mc-buildings
 只做**生成 + 检查**：不网格化、不截图、不导出、不回读、不写世界。这是最快的静态闸门，`bewright build` 内部走的是同一条检查链路，所以两者检查的永远是"那一次生成的模型"。
 
 ```powershell
-node dist/cli/index.js check demo-arch
-node dist/cli/index.js check demo-arch --json --report cache/reports/arch-check.json
-node dist/cli/index.js check demo-arch --outline            # 逐条打印规则
-node dist/cli/index.js check demo-arch --strict             # 警告也算失败
-node dist/cli/index.js check demo-arch --no-check           # 跳过构件与建筑检查，标准模型规则照跑
+bun dist/cli/index.js check demo-arch
+bun dist/cli/index.js check demo-arch --json --report cache/reports/arch-check.json
+bun dist/cli/index.js check demo-arch --outline            # 逐条打印规则
+bun dist/cli/index.js check demo-arch --strict             # 警告也算失败
+bun dist/cli/index.js check demo-arch --no-check           # 跳过构件与建筑检查，标准模型规则照跑
 ```
 
 | 选项 | 说明 |
@@ -64,10 +64,10 @@ node dist/cli/index.js check demo-arch --no-check           # 跳过构件与建
 正常流程**不做任何回读验证**；标准模型诊断、场景构件检查与建筑 `check()` 构成静态检查阶段。`createScene` 的构件会自动注册检查，无需另写建筑 `check()`。检查与 `bewright check` 共用同一执行机制，**不会重复生成模型**。
 
 ```powershell
-node dist/cli/index.js build demo-arch
-node dist/cli/index.js build demo-arch --param height=6
-node dist/cli/index.js build demo-arch --report --out artifacts/arch-build --param height=6
-node dist/cli/index.js build demo-arch --export            # 需要结构文件时才加
+bun dist/cli/index.js build demo-arch
+bun dist/cli/index.js build demo-arch --param height=6
+bun dist/cli/index.js build demo-arch --report --out artifacts/arch-build --param height=6
+bun dist/cli/index.js build demo-arch --export            # 需要结构文件时才加
 ```
 
 | 选项 | 说明 |
@@ -93,15 +93,15 @@ node dist/cli/index.js build demo-arch --export            # 需要结构文件�
 静态预览的网格只留在内存里发给渲染器，不写磁盘：同一次命令里内容相同的视图（例如只差机位的全模型视图）复用同一份网格，所有视图共用一次浏览器进程。
 
 ```powershell
-node dist/cli/index.js preview demo-arch --name demo-arch
-node dist/cli/index.js preview demo-arch --list                  # 列出建筑声明的视图
-node dist/cli/index.js preview demo-arch --view-name front       # 用声明视图的机位与配色
-node dist/cli/index.js preview demo-arch --all-views           # 一次渲染所有声明视图
-node dist/cli/index.js preview demo-arch --focus arch --cut y:5 --name arch-cut
-node dist/cli/index.js preview demo-arch --isolate arch --name arch-only
-node dist/cli/index.js preview demo-arch --hide arch --name arch-base
-node dist/cli/index.js preview demo-arch --view top --name arch-top
-node dist/cli/index.js preview demo-arch --param height=6 --name tall-arch
+bun dist/cli/index.js preview demo-arch --name demo-arch
+bun dist/cli/index.js preview demo-arch --list                  # 列出建筑声明的视图
+bun dist/cli/index.js preview demo-arch --view-name front       # 用声明视图的机位与配色
+bun dist/cli/index.js preview demo-arch --all-views           # 一次渲染所有声明视图
+bun dist/cli/index.js preview demo-arch --focus arch --cut y:5 --name arch-cut
+bun dist/cli/index.js preview demo-arch --isolate arch --name arch-only
+bun dist/cli/index.js preview demo-arch --hide arch --name arch-base
+bun dist/cli/index.js preview demo-arch --view top --name arch-top
+bun dist/cli/index.js preview demo-arch --param height=6 --name tall-arch
 ```
 
 | 选项 | 说明 |
@@ -138,9 +138,9 @@ node dist/cli/index.js preview demo-arch --param height=6 --name tall-arch
 | `--watch-path <目录>` | 额外监听共享源码目录，可重复；需要 `--watch` |
 | `--json` | 输出机器可读的渲染结果或指标 |
 
-组件参数（`--focus/--isolate/--hide`）只对返回 `Components` 的建筑有效。浏览器默认用已安装的 Chrome；用 `BROWSER_CHANNEL=msedge` 或 `chromium` 切换，或先 `npx playwright install chromium`；无浏览器时用 `--no-render`。
+组件参数（`--focus/--isolate/--hide`）只对返回 `Components` 的建筑有效。浏览器默认用已安装的 Chrome；用 `BROWSER_CHANNEL=msedge` 或 `chromium` 切换，或先 `bunx playwright install chromium`；无浏览器时用 `--no-render`。
 
-常驻模式示例：`node dist/cli/index.js preview demo-arch --watch --port 4100 --view-name front`。
+常驻模式示例：`bun dist/cli/index.js preview demo-arch --watch --port 4100 --view-name front`。
 页面的机位下拉框可直接切换同一模型的声明机位和四个全景方向，不重新生成或下载网格。
 需要不同 `build` 或裁切区域的声明视图会禁用并提示单独加载，避免把另一模型的机位误用于当前画面。
 “开始巡览”会在可用机位之间平滑切换并停留；鼠标操作、Esc、窗口失焦会停止巡览。
@@ -164,7 +164,7 @@ WASD 前后左右移动，Q/E 升降，Shift 加速；速度滑块控制移动�
 
 ### agent 模式与脚本接口
 
-`node dist/cli/index.js preview <building> --agent --port 4100` 启动常驻服务，页面隐藏人工面板，
+`bun dist/cli/index.js preview <building> --agent --port 4100` 启动常驻服务，页面隐藏人工面板，
 机位与光照完全由接口驱动。以下接口在 `--watch` 与 `--agent` 下都可用：
 
 ```powershell
@@ -225,8 +225,8 @@ Invoke-RestMethod http://127.0.0.1:4100/lighting -Method Post `
 ## `bewright export <building> --edition bedrock|java`
 
 ```powershell
-node dist/cli/index.js export demo-arch --edition bedrock --output out/demo-arch.mcstructure
-node dist/cli/index.js export demo-arch  --edition java --name "拱门" --seed 71329
+bun dist/cli/index.js export demo-arch --edition bedrock --output out/demo-arch.mcstructure
+bun dist/cli/index.js export demo-arch  --edition java --name "拱门" --seed 71329
 ```
 
 - `bedrock`：默认写到建筑的 `output/bedrock/`，`--output` 可直接指定单文件路径。默认执行建筑 `check()`，用 `--no-check` 跳过。`--structure-version 1|2` 选结构布局版本，默认 `1`。`2` 使用 IntArrayTag，可省略空第二层，要求 Bedrock 26.50（1.26.50）及以上。
@@ -243,10 +243,10 @@ node dist/cli/index.js export demo-arch  --edition java --name "拱门" --seed 7
 写入 Bedrock 世界（新建或追加），或导出 Java 存档。
 
 ```powershell
-node dist/cli/index.js import demo-arch --new-world "验收世界"
-node dist/cli/index.js import demo-arch --world worlds/test/existing --origin "0,64,0" --dry-run
-node dist/cli/index.js import --file examples/demo-arch/output/bedrock/demo-arch.mcstructure --world worlds/test/existing
-node dist/cli/index.js import demo-arch --edition java --new-world "拱门验收"
+bun dist/cli/index.js import demo-arch --new-world "验收世界"
+bun dist/cli/index.js import demo-arch --world worlds/test/existing --origin "0,64,0" --dry-run
+bun dist/cli/index.js import --file examples/demo-arch/output/bedrock/demo-arch.mcstructure --world worlds/test/existing
+bun dist/cli/index.js import demo-arch --edition java --new-world "拱门验收"
 node ./node_modules/bewright/dist/cli/index.js import ../my-arch --local --dry-run
 node ./node_modules/bewright/dist/cli/index.js import ../my-arch --local
 ```
@@ -308,12 +308,12 @@ node ./node_modules/bewright/dist/cli/index.js import ../my-arch --local
 - 叠放由 `conflict` 和每项 `priority` 决定，默认 `overwrite`。`conflict: "error"` 拒绝任何有效格重叠（包括显式空气，优先级不同也一样）；`conflict: "keep"` 和 `"overwrite"` 都先由高优先级获胜，优先级相同时分别由先列和后列的实例获胜。
 
 ```powershell
-node dist/cli/index.js import --layout tour.json --local --folder tour-test --dry-run
-node dist/cli/index.js import --layout tour.json --local --folder tour-test
-node dist/cli/index.js import --layout tour.json --world worlds/bedrock/tour-test --only east
-node dist/cli/index.js import --layout tour.json --world /path/to/existing --only cafe,promenade,poolrooms --backup-dir /data/backups --dry-run
-node dist/cli/index.js import --layout tour.json --local --folder tour-rebuilt
-node dist/cli/index.js import --layout tour.json --edition java --local --folder tour-java
+bun dist/cli/index.js import --layout tour.json --local --folder tour-test --dry-run
+bun dist/cli/index.js import --layout tour.json --local --folder tour-test
+bun dist/cli/index.js import --layout tour.json --world worlds/bedrock/tour-test --only east
+bun dist/cli/index.js import --layout tour.json --world /path/to/existing --only cafe,promenade,poolrooms --backup-dir /data/backups --dry-run
+bun dist/cli/index.js import --layout tour.json --local --folder tour-rebuilt
+bun dist/cli/index.js import --layout tour.json --edition java --local --folder tour-java
 ```
 
 清单的 `--dry-run` 会生成组合模型。每项的 `overlaps` 统计覆盖前列实例的格数，顶层的 `explicitAir` 统计最终模型里的显式空气。已有 Bedrock 存档在写入前整档备份一次，写入失败时错误会给出备份路径。Java 需要新存档目录。Bedrock 写入由纯 TypeScript 存档层完成，无需额外构建步骤。
@@ -383,8 +383,8 @@ bewright world edit --source /path/to/source --output /path/to/new-copy --spec e
 从地图清单生成可编辑的源码 ZIP。包内的 `layout.json` 保留位置、旋转、参数、出生点和种子，以及 `conflict` 叠放策略，并使用相对于包根的建筑和模板路径。`source/` 保留建筑目录、目录内的资源、入口递归引用的本地 ESM 模块路径，以及清单引用的模板文件。模板必须位于 `--root` 指定的包根内，按原字节逐字节复制，`template` 路径改写为相对包根的新位置。`README.md` 给出重建命令。
 
 ```powershell
-node dist/cli/index.js pack --layout tour.json
-node dist/cli/index.js pack --layout tour.json --output artifacts/tour.zip --include ./shared/data
+bun dist/cli/index.js pack --layout tour.json
+bun dist/cli/index.js pack --layout tour.json --output artifacts/tour.zip --include ./shared/data
 ```
 
 | 选项 | 说明 |
@@ -409,11 +409,11 @@ bewright import --layout ./layout.json --local --folder tour-rebuilt
 ## `bewright blocks`
 
 ```powershell
-node dist/cli/index.js blocks --search log --limit 10
-node dist/cli/index.js blocks --report  # 写 artifacts/block-coverage.json
-node dist/cli/index.js blocks --name oak_stairs --states '{"weirdo_direction":2,"upside_down_bit":true}'
-node dist/cli/index.js blocks --names stone_bricks,glass_pane,wooden_door,lantern --compact
-node dist/cli/index.js blocks --building demo-arch --compact --report
+bun dist/cli/index.js blocks --search log --limit 10
+bun dist/cli/index.js blocks --report  # 写 artifacts/block-coverage.json
+bun dist/cli/index.js blocks --name oak_stairs --states '{"weirdo_direction":2,"upside_down_bit":true}'
+bun dist/cli/index.js blocks --names stone_bricks,glass_pane,wooden_door,lantern --compact
+bun dist/cli/index.js blocks --building demo-arch --compact --report
 ```
 
 `--name` 使用固定注册表默认值补全省略的状态；非法状态也会列出失败原因。`--names a,b,c` 批量检查多个逗号分隔方块；`--compact` 以一行一方块的紧凑表格输出，便于快速浏览。
@@ -429,8 +429,8 @@ Java 的 `mapped` 仅表示转换器接受该状态，不表示客户端兼容�
 ## `bewright registry generate|verify`
 
 ```powershell
-node dist/cli/index.js registry generate           # 从 minecraft-data 重建 packages/blocks/src/generated/bedrock-registry.json
-node dist/cli/index.js registry verify             # 导出 gallery + 全部默认状态（v1/v2 各一份）并独立回读
+bun dist/cli/index.js registry generate           # 从 minecraft-data 重建 packages/blocks/src/generated/bedrock-registry.json
+bun dist/cli/index.js registry verify             # 导出 gallery + 全部默认状态（v1/v2 各一份）并独立回读
 ```
 
 ## `bewright clean`
@@ -438,13 +438,13 @@ node dist/cli/index.js registry verify             # 导出 gallery + 全部默�
 默认 dry-run。`--apply` 会实际删除；仅在清理属于当前任务范围、已核对目标路径时使用，尤其是包含游戏存档的 `--game`。
 
 ```powershell
-node dist/cli/index.js clean               # 统计可重建缓存和 artifacts/ 内超过 24 小时的临时文件
-node dist/cli/index.js clean --apply       # 清理上述范围
-node dist/cli/index.js clean --artifacts --apply
-node dist/cli/index.js clean --worlds      # 另外列出本地世界和备份
-node dist/cli/index.js clean --game --keep 1
-node dist/cli/index.js clean --game --keep 1 --force
-node dist/cli/index.js clean --no-cache --no-tmp
+bun dist/cli/index.js clean               # 统计可重建缓存和 artifacts/ 内超过 24 小时的临时文件
+bun dist/cli/index.js clean --apply       # 清理上述范围
+bun dist/cli/index.js clean --artifacts --apply
+bun dist/cli/index.js clean --worlds      # 另外列出本地世界和备份
+bun dist/cli/index.js clean --game --keep 1
+bun dist/cli/index.js clean --game --keep 1 --force
+bun dist/cli/index.js clean --no-cache --no-tmp
 ```
 
 `--game` 只识别带有效 BEWright 创建标记的世界。`--no-cache` / `--no-tmp` 缩小默认扫描范围；`--force` 允许在 Minecraft 运行时执行 `--game --apply`，只在前述路径已核对时使用。清掉网格缓存后，需要使用旧网格的脚本可重新运行 `build`。
@@ -476,4 +476,4 @@ node dist/cli/index.js clean --no-cache --no-tmp
 | `BROWSER_CHANNEL` | `chrome` / `msedge` / `chromium` |
 | `BLOCKWRIGHT_DEBUG` | 打印错误堆栈 |
 
-Windows PowerShell 下推荐直接用 `node dist/cli/index.js ...`；需要调用全局启动器时可使用 `bewright`。
+Windows PowerShell 下推荐直接用 `bun dist/cli/index.js ...`（或 Node.js 23.6+ 下的 `node dist/cli/index.js ...`）；需要调用全局启动器时可使用 `bewright`。

@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
+import { cliSourceArgs } from './helpers/cli-runner.js';
 import { existsSync } from 'node:fs';
 import { mkdir, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -78,9 +79,7 @@ test('layout composes instances in file order, rotates states, and distinguishes
 
 test('layout CLI writes one Bedrock world and overwrites selected cells with one backup per import', async (t) => {
   const { file, root } = await fixture(t);
-  const cli = (...args: string[]) => JSON.parse(execFileSync(process.execPath, [
-    '--conditions=bewright-src', '--import', 'tsx', 'src/cli/index.ts', 'import', '--layout', file, '--json', ...args,
-  ], { encoding: 'utf8', windowsHide: true }));
+  const cli = (...args: string[]) => JSON.parse(execFileSync(process.execPath, cliSourceArgs('src/cli/index.ts', ['import', '--layout', file, '--json', ...args]), { encoding: 'utf8', windowsHide: true }));
   const target = { dir: join(root, 'tour'), args: ['--worlds-dir', root, '--folder', 'tour'] };
   const plan = cli(...target.args, '--dry-run');
   assert.equal(plan.placements[2].overlaps, 2);
