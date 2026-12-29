@@ -7,7 +7,6 @@ import { fileURLToPath } from 'node:url';
 import { resolve } from 'node:path';
 import { IncrementalPreview, type PreviewSnapshot } from '../../preview/incremental.js';
 import { livePage } from './live-page.js';
-import { unpackMeshData } from '../../mesh/cache.js';
 import type { SnapshotRequest } from './prepare.js';
 import type { ConnectController, ConnectOptions } from '../../connect/index.js';
 
@@ -186,11 +185,15 @@ export async function startLivePreview(options: {
               const height = shot.height ?? 960;
               if (!Number.isSafeInteger(width) || !Number.isSafeInteger(height) || width < 1 || height < 1)
                 throw new Error('width and height must be positive integers');
-              const { rasterize } = await import('@bewright/raster');
+              const { createRasterSession } = await import('@bewright/raster');
               const { encodePng } = await import('@bewright/preview/views');
               const originOf = (key: string) =>
                 key.split(',').map((value) => Number(value) * 16) as [number, number, number];
-              const meshes = [...cache.buffers].map(([key, entry]) => unpackMeshData(entry.data, originOf(key)));
+              // Snapshot the entries (already resident packed buffers, not unpacked
+              // geometry), then decode and stream one chunk at a time. Keeping every
+              // decoded chunk alive at once made each screenshot peak at several
+              // hundred MiB and left large garbage behind in the long-lived server.
+              const entries = [...cache.buffers];
               const region = bounds;
               if (!region) throw new Error('model bounds unavailable');
               const current = pose ?? metadata ?? { camera: 'iso' };
@@ -235,7 +238,7 @@ export async function startLivePreview(options: {
                 curve: shot.curve ?? lighting.curve,
                 day: shot.day ?? lighting.day,
               };
-              const frame = rasterize(meshes, {
+              const session = createRasterSession({
                 bounds: region,
                 width,
                 height,
@@ -244,6 +247,10 @@ export async function startLivePreview(options: {
                 background: options.background ?? '#181a20',
                 lighting: activeLighting,
               });
+              for (const [key, entry] of entries) {
+                session.pushPacked(entry.data, originOf(key));
+              }
+              const frame = session.finish();
               response.setHeader('Content-Type', 'image/png');
               response.end(encodePng(width, height, frame.rgb));
             } catch (cause) {

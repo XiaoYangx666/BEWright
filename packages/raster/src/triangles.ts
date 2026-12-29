@@ -1,4 +1,12 @@
 import { QUAD_STRIDE } from '@bewright/preview/mesher';
+import {
+  parsePackedMesh,
+  type PackedAlphas,
+  type PackedColors,
+  type PackedLight,
+  type PackedMeshChunk,
+  type PackedPositions,
+} from '@bewright/preview/mesh-buffers';
 import type { TextureBatch } from '@bewright/preview/bedrock-textures';
 import { corners, type Camera } from './camera.js';
 import type { RasterInput, RasterOptions } from './index.js';
@@ -427,6 +435,121 @@ export function createTriangleRenderer(
       submit(a, b, c, blend);
     }
   }
+  function packedBatch(packed: PackedMeshChunk) {
+    function runPass(
+      positions: PackedPositions,
+      colors: PackedColors,
+      light: PackedLight,
+      count: number,
+      alphas?: PackedAlphas,
+    ) {
+      if (!count) return;
+      if (count % 3) throw Error('Invalid raster mesh attribute lengths');
+      triangles += count / 3;
+      drawCalls++;
+      const blend = !!alphas;
+      let readPosition: (v: Vertex, i: number) => void;
+      if (positions.kind === 'raw') {
+        const p = positions.values;
+        readPosition = (v, i) => {
+          const k = i * 3;
+          camera.transform(v, p[k], p[k + 1], p[k + 2]);
+        };
+      } else {
+        const local = positions.values,
+          scale = positions.scale;
+        const ox = positions.origin[0]!,
+          oy = positions.origin[1]!,
+          oz = positions.origin[2]!;
+        readPosition = (v, i) => {
+          const k = i * 3;
+          camera.transform(
+            v,
+            Math.fround(ox + local[k] / scale),
+            Math.fround(oy + local[k + 1] / scale),
+            Math.fround(oz + local[k + 2] / scale),
+          );
+        };
+      }
+      let readColor: (v: Vertex, i: number) => void;
+      if (colors.kind === 'raw') {
+        const c = colors.values;
+        readColor = (v, i) => {
+          const k = i * 3;
+          v.r = c[k];
+          v.g = c[k + 1];
+          v.b = c[k + 2];
+        };
+      } else {
+        const table = colors.table,
+          index = colors.indices;
+        readColor = (v, i) => {
+          const k = index[i] * 3;
+          v.r = table[k];
+          v.g = table[k + 1];
+          v.b = table[k + 2];
+        };
+      }
+      let readLight: (v: Vertex, i: number) => void;
+      if (light.kind === 'raw') {
+        const levels = light.levels,
+          skies = light.skies;
+        readLight = (v, i) => {
+          v.light = levels[i];
+          v.sky = skies[i];
+        };
+      } else {
+        const values = light.values;
+        readLight = (v, i) => {
+          const value = values[i];
+          v.light = Math.fround((value >> 4) / 15);
+          v.sky = Math.fround((value & 15) / 15);
+        };
+      }
+      let readAlpha: ((v: Vertex, i: number) => void) | undefined;
+      if (alphas?.kind === 'raw') {
+        const values = alphas.values;
+        readAlpha = (v, i) => (v.alpha = values[i]);
+      } else if (alphas) {
+        const table = alphas.table,
+          index = alphas.indices;
+        readAlpha = (v, i) => (v.alpha = table[index[i]]);
+      }
+      function read(v: Vertex, i: number) {
+        readPosition(v, i);
+        readColor(v, i);
+        readLight(v, i);
+        if (readAlpha) readAlpha(v, i);
+        else v.alpha = 1;
+      }
+      for (let i = 0; i < count; i += 3) {
+        read(a, i);
+        read(b, i + 1);
+        read(c, i + 2);
+        if (camera.perspective) {
+          const min = Math.min(a.z, b.z, c.z),
+            max = Math.max(a.z, b.z, c.z);
+          if (max < camera.near || min > camera.far) continue;
+          if (min < camera.near || max > camera.far) {
+            submitClipped(a, b, c, blend);
+            continue;
+          }
+        }
+        project(a);
+        project(b);
+        project(c);
+        submit(a, b, c, blend);
+      }
+    }
+    runPass(packed.opaquePositions, packed.opaqueColors, packed.opaqueLight, packed.opaqueVerts);
+    runPass(
+      packed.translucentPositions,
+      packed.translucentColors,
+      packed.translucentLight,
+      packed.translucentVerts,
+      packed.translucentAlphas,
+    );
+  }
   function push(m: RasterInput) {
     if ('faces' in m) {
       quadBatch(m.faces);
@@ -434,6 +557,9 @@ export function createTriangleRenderer(
     }
     batch(m.positions, m.colors, m.lights, m.skies);
     batch(m.translucentPositions, m.translucentColors, m.translucentLights, m.translucentSkies, m.translucentAlphas);
+  }
+  function pushPacked(buffer: Buffer | Uint8Array, origin: readonly number[]) {
+    packedBatch(parsePackedMesh(buffer, origin));
   }
   const TEXTURE_STRIDE = 25;
   function storeTextureVertex(data: Float32Array, offset: number, v: Vertex) {
@@ -602,7 +728,7 @@ export function createTriangleRenderer(
     return { triangles, drawCalls };
   }
   for (const batch of textures ?? []) textureBatch(batch);
-  return { push, finish };
+  return { push, pushPacked, finish };
 }
 
 export function renderTriangles(

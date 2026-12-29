@@ -135,6 +135,35 @@ test('markers remain visible through geometry and excessive allocations fail ear
   assert.equal(rasterize([], { ...options, background: 'red' }).rgb[0], 255);
 });
 
+test('streaming packed chunks match expanded and unpacked rasterization across poses and lighting', () => {
+  const world = new Structure();
+  world.fill({ min: [0, 0, 0], max: [4, 2, 4] }, minecraftBlock('stone'));
+  world.set(1, 2, 1, minecraftBlock('oak_stairs', { weirdo_direction: 1 }));
+  world.set(2, 2, 2, minecraftBlock('glass'));
+  world.set(3, 2, 3, minecraftBlock('water'));
+  world.set(0, 1, 0, minecraftBlock('glowstone'));
+  const light = { at: (x: number, y: number) => Math.max(0, 10 - (x + y)), skyAt: () => 12 };
+  const data = mesh(world, undefined, undefined, {}, light);
+  const origin = [0, 0, 0];
+  const packed = packMeshData(data, origin);
+  const unpacked = unpackMeshData(packed, origin);
+  for (const scene of [
+    { ...options, view: 'iso', fit: 'bounds' as const },
+    { ...options, view: 'front', fit: 'bounds' as const, supersample: 2 as const },
+    { ...options, eye: [7, 6, 9] as [number, number, number], target: [2, 1, 2] as [number, number, number] },
+  ]) {
+    const expected = rasterize([unpacked], scene);
+    const session = createRasterSession(scene);
+    session.pushPacked(packed, origin);
+    const actual = session.finish();
+    assert.equal(actual.triangles, expected.triangles);
+    assert.equal(actual.drawCalls, expected.drawCalls);
+    assert.ok(Buffer.compare(expected.rgb, actual.rgb) === 0, 'packed streaming must match expanded geometry');
+    const direct = rasterize([data], scene);
+    assert.ok(Buffer.compare(expected.rgb, direct.rgb) === 0, 'unpacked packed data must match source mesh');
+  }
+});
+
 test('streaming raster session matches batch rasterize and rejects fit: geometry without eye', () => {
   const panes = [pane(0.8, [1, 0, 0], true), pane(-0.4, [1, 1, 1], true), pane(0, [0, 0, 1]), pane(-1, [1, 0, 0])];
   assert.throws(() => createRasterSession({ ...options, fit: 'geometry' }), /fit: "bounds"/);

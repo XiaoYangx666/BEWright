@@ -229,9 +229,57 @@ export function packMeshData(data: MeshData, origin: Origin): Buffer {
   return Buffer.concat([header, ...blocks]);
 }
 
-/** Inverse of `packMeshData`, in TypeScript. Kept in step with the browser reader
- *  by a test that decodes the same chunk through both. */
-export function unpackMeshData(buffer: Buffer | Uint8Array, origin: Origin): MeshBuffers {
+export type PackedPositions =
+  | { kind: 'raw'; values: Float32Array }
+  | { kind: 'local'; values: Int16Array; scale: number; origin: readonly number[] };
+export type PackedColors =
+  | { kind: 'raw'; values: Float32Array }
+  | { kind: 'table'; table: Float32Array; indices: Uint16Array };
+export type PackedLight =
+  | { kind: 'raw'; levels: Float32Array; skies: Float32Array }
+  | { kind: 'packed'; values: Uint8Array };
+export type PackedAlphas =
+  | { kind: 'raw'; values: Float32Array }
+  | { kind: 'table'; table: Float32Array; indices: Uint8Array };
+
+/**
+ * Parsed view over one packed chunk. Large channels reference the original
+ * buffer (no copies) whenever their offsets satisfy typed-array alignment, so
+ * streaming rasterization can consume resident packed chunks one at a time.
+ */
+export type PackedMeshChunk = {
+  opaqueVerts: number;
+  translucentVerts: number;
+  opaquePositions: PackedPositions;
+  opaqueColors: PackedColors;
+  opaqueLight: PackedLight;
+  translucentPositions: PackedPositions;
+  translucentColors: PackedColors;
+  translucentLight: PackedLight;
+  translucentAlphas: PackedAlphas;
+};
+
+const align = (bytes: Uint8Array, offset: number, size: number) => ((bytes.byteOffset + offset) % size === 0 ? 1 : 0);
+
+/** Typed-array view when aligned; otherwise an aligned copy of just this block. */
+function block<T>(
+  bytes: Uint8Array,
+  offset: number,
+  byteLength: number,
+  Ctor:
+    | Float32ArrayConstructor
+    | Uint16ArrayConstructor
+    | Int16ArrayConstructor
+    | Uint8ArrayConstructor,
+): T {
+  const size = Ctor.BYTES_PER_ELEMENT;
+  if (align(bytes, offset, size))
+    return new Ctor(bytes.buffer as ArrayBuffer, bytes.byteOffset + offset, byteLength / size) as unknown as T;
+  const copy = bytes.slice(offset, offset + byteLength);
+  return new Ctor(copy.buffer as ArrayBuffer, copy.byteOffset, byteLength / size) as unknown as T;
+}
+
+export function parsePackedMesh(buffer: Buffer | Uint8Array, origin: Origin): PackedMeshChunk {
   if (origin.length !== 3) throw new Error(NEEDS_ORIGIN);
   const bytes = new Uint8Array(buffer.buffer, buffer.byteOffset, buffer.byteLength);
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
@@ -246,67 +294,139 @@ export function unpackMeshData(buffer: Buffer | Uint8Array, origin: Origin): Mes
   const alphaCount = view.getUint32(20, true);
   const opaqueVerts = view.getUint32(24, true);
   const translucentVerts = view.getUint32(28, true);
+  const rawPositions = (flags & FLAG_RAW_POSITIONS) !== 0;
+  const rawLight = (flags & FLAG_RAW_LIGHT) !== 0;
+  const rawColors = (flags & FLAG_RAW_COLORS) !== 0;
+  const rawAlphas = (flags & FLAG_RAW_ALPHAS) !== 0;
 
   let offset = HEADER_BYTES;
-  /** Copies, so later blocks stay aligned and outlive the source buffer. */
-  const take = (byteLength: number) => {
-    const slice = bytes.slice(offset, offset + byteLength);
+  const ensure = (byteLength: number) => {
+    if (!Number.isSafeInteger(byteLength) || byteLength < 0 || offset + byteLength > bytes.byteLength)
+      throw new Error('Truncated mesh chunk');
+  };
+  const slice = (byteLength: number) => {
+    ensure(byteLength);
+    const start = offset;
     offset += byteLength;
-    return slice;
+    return start;
   };
-  const colorTable = new Float32Array(take(colorCount * 12).buffer);
-  const alphaTable = new Float32Array(take(alphaCount * 4).buffer);
-  const readPositions = (count: number) => {
-    if (flags & FLAG_RAW_POSITIONS) return new Float32Array(take(count * 12).buffer);
-    const local = new Int16Array(take(count * 6).buffer);
-    const out = new Float32Array(count * 3);
-    for (let i = 0; i < out.length; i++) out[i] = origin[i % 3] + local[i] / scale;
-    return out;
-  };
-  const readColors = (count: number) => {
-    if (flags & FLAG_RAW_COLORS) return new Float32Array(take(count * 12).buffer);
-    const index = new Uint16Array(take(count * 2).buffer);
-    const out = new Float32Array(count * 3);
-    for (let i = 0; i < count; i++)
-      for (let channel = 0; channel < 3; channel++) out[i * 3 + channel] = colorTable[index[i] * 3 + channel];
-    return out;
-  };
-  const readLight = (count: number, prefix: 'lights' | 'translucentLights') => {
-    const levels = new Float32Array(count);
-    const skies = new Float32Array(count);
-    if (flags & FLAG_RAW_LIGHT) {
-      levels.set(new Float32Array(take(count * 8).buffer, 0, count));
-      skies.set(new Float32Array(take(count * 8).buffer, 0, count));
-    } else {
-      const packed = take(count);
-      for (let i = 0; i < count; i++) {
-        levels[i] = Math.fround((packed[i] >> 4) / 15);
-        skies[i] = Math.fround((packed[i] & 15) / 15);
-      }
+  const colorTable = block<Float32Array>(bytes, slice(colorCount * 12), colorCount * 12, Float32Array);
+  const alphaTable = block<Float32Array>(bytes, slice(alphaCount * 4), alphaCount * 4, Float32Array);
+  const readPositions = (count: number): PackedPositions => {
+    if (rawPositions) {
+      const start = slice(count * 12);
+      return { kind: 'raw', values: block<Float32Array>(bytes, start, count * 12, Float32Array) };
     }
-    void prefix;
-    return { levels, skies };
+    const start = slice(count * 6);
+    return {
+      kind: 'local',
+      values: block<Int16Array>(bytes, start, count * 6, Int16Array),
+      scale,
+      origin,
+    };
+  };
+  const readColors = (count: number): PackedColors => {
+    if (rawColors) {
+      const start = slice(count * 12);
+      return { kind: 'raw', values: block<Float32Array>(bytes, start, count * 12, Float32Array) };
+    }
+    const start = slice(count * 2);
+    return {
+      kind: 'table',
+      table: colorTable,
+      indices: block<Uint16Array>(bytes, start, count * 2, Uint16Array),
+    };
+  };
+  const readLight = (count: number): PackedLight => {
+    if (rawLight) {
+      const levelsStart = slice(count * 4);
+      const skiesStart = slice(count * 4);
+      return {
+        kind: 'raw',
+        levels: block<Float32Array>(bytes, levelsStart, count * 4, Float32Array),
+        skies: block<Float32Array>(bytes, skiesStart, count * 4, Float32Array),
+      };
+    }
+    const start = slice(count);
+    return { kind: 'packed', values: block<Uint8Array>(bytes, start, count, Uint8Array) };
   };
 
-  const result = {} as MeshBuffers;
-  result.positions = readPositions(opaqueVerts);
-  result.colors = readColors(opaqueVerts);
-  const opaqueLight = readLight(opaqueVerts, 'lights');
-  result.lights = opaqueLight.levels;
-  result.skies = opaqueLight.skies;
-  result.translucentPositions = readPositions(translucentVerts);
-  result.translucentColors = readColors(translucentVerts);
-  const translucentLight = readLight(translucentVerts, 'translucentLights');
-  result.translucentLights = translucentLight.levels;
-  result.translucentSkies = translucentLight.skies;
-  if (flags & FLAG_RAW_ALPHAS) result.translucentAlphas = new Float32Array(take(translucentVerts * 4).buffer);
-  else {
-    const index = take(translucentVerts);
-    const out = new Float32Array(translucentVerts);
-    for (let i = 0; i < out.length; i++) out[i] = alphaTable[index[i]];
-    result.translucentAlphas = out;
+  const result: PackedMeshChunk = {
+    opaqueVerts,
+    translucentVerts,
+    opaquePositions: readPositions(opaqueVerts),
+    opaqueColors: readColors(opaqueVerts),
+    opaqueLight: readLight(opaqueVerts),
+    translucentPositions: readPositions(translucentVerts),
+    translucentColors: readColors(translucentVerts),
+    translucentLight: readLight(translucentVerts),
+    translucentAlphas: { kind: 'raw', values: new Float32Array() },
+  };
+  if (rawAlphas) {
+    const start = slice(translucentVerts * 4);
+    result.translucentAlphas = {
+      kind: 'raw',
+      values: block<Float32Array>(bytes, start, translucentVerts * 4, Float32Array),
+    };
+  } else {
+    const start = slice(translucentVerts);
+    result.translucentAlphas = {
+      kind: 'table',
+      table: alphaTable,
+      indices: block<Uint8Array>(bytes, start, translucentVerts, Uint8Array),
+    };
   }
   return result;
+}
+
+/** Inverse of `packMeshData`, in TypeScript. Kept in step with the browser reader
+ *  by a test that decodes the same chunk through both. */
+export function unpackMeshData(buffer: Buffer | Uint8Array, origin: Origin): MeshBuffers {
+  const packed = parsePackedMesh(buffer, origin);
+  const decodePositions = (source: PackedPositions, count: number) => {
+    if (source.kind === 'raw') return new Float32Array(source.values);
+    const out = new Float32Array(count * 3);
+    for (let i = 0; i < out.length; i++) out[i] = source.origin[i % 3] + source.values[i] / source.scale;
+    return out;
+  };
+  const decodeColors = (source: PackedColors, count: number) => {
+    if (source.kind === 'raw') return new Float32Array(source.values);
+    const out = new Float32Array(count * 3);
+    for (let i = 0; i < count; i++)
+      for (let channel = 0; channel < 3; channel++)
+        out[i * 3 + channel] = source.table[source.indices[i] * 3 + channel];
+    return out;
+  };
+  const decodeLight = (source: PackedLight, count: number) => {
+    if (source.kind === 'raw') return { levels: new Float32Array(source.levels), skies: new Float32Array(source.skies) };
+    const levels = new Float32Array(count);
+    const skies = new Float32Array(count);
+    for (let i = 0; i < count; i++) {
+      levels[i] = Math.fround((source.values[i] >> 4) / 15);
+      skies[i] = Math.fround((source.values[i] & 15) / 15);
+    }
+    return { levels, skies };
+  };
+  const opaqueLight = decodeLight(packed.opaqueLight, packed.opaqueVerts);
+  const translucentLight = decodeLight(packed.translucentLight, packed.translucentVerts);
+  let translucentAlphas: Float32Array;
+  if (packed.translucentAlphas.kind === 'raw') translucentAlphas = new Float32Array(packed.translucentAlphas.values);
+  else {
+    const { table, indices } = packed.translucentAlphas;
+    translucentAlphas = new Float32Array(packed.translucentVerts);
+    for (let i = 0; i < translucentAlphas.length; i++) translucentAlphas[i] = table[indices[i]];
+  }
+  return {
+    positions: decodePositions(packed.opaquePositions, packed.opaqueVerts),
+    colors: decodeColors(packed.opaqueColors, packed.opaqueVerts),
+    lights: opaqueLight.levels,
+    skies: opaqueLight.skies,
+    translucentPositions: decodePositions(packed.translucentPositions, packed.translucentVerts),
+    translucentColors: decodeColors(packed.translucentColors, packed.translucentVerts),
+    translucentLights: translucentLight.levels,
+    translucentSkies: translucentLight.skies,
+    translucentAlphas,
+  };
 }
 
 /**
@@ -355,8 +475,8 @@ const decodeMeshChunk = (bytes, origin) => {
   const readLight = (count) => {
     const levels = new Float32Array(count), skies = new Float32Array(count);
     if (flags & ${FLAG_RAW_LIGHT}) {
-      levels.set(new Float32Array(take(count * 8).buffer, 0, count));
-      skies.set(new Float32Array(take(count * 8).buffer, 0, count));
+      levels.set(new Float32Array(take(count * 4).buffer, 0, count));
+      skies.set(new Float32Array(take(count * 4).buffer, 0, count));
     } else {
       const packed = take(count);
       for (let i = 0; i < count; i++) {

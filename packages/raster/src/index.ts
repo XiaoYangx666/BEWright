@@ -140,6 +140,8 @@ export function createRasterSession(options: RasterOptions) {
   const renderer = createTriangleRenderer(camera, frame.buffer, frame.w, frame.h, options.lighting, options.textures);
   return {
     push: renderer.push,
+    /** Consume a resident packed chunk directly without expanding all its arrays. */
+    pushPacked: renderer.pushPacked,
     finish: () => finalizeRasterFrame(frame, camera, options, renderer.finish()),
   };
 }

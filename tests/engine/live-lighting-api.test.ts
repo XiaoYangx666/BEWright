@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdir, mkdtemp, writeFile, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, writeFile, rm } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { startLivePreview } from '../../src/cli/render/live.js';
 import type { SnapshotRequest } from '../../src/cli/render/prepare.js';
@@ -250,6 +250,45 @@ test('/screenshot returns a PNG at the requested pose', { timeout: 120_000 }, as
     const day = await fetch(base + 'screenshot?width=320&height=240&day=1').then((r) => r.arrayBuffer());
     const night = await fetch(base + 'screenshot?width=320&height=240&day=0').then((r) => r.arrayBuffer());
     assert.notDeepEqual(Buffer.from(day), Buffer.from(night), 'day factor must change the render');
+    const shoot = async (query: string) =>
+      Buffer.from(new Uint8Array(await (await fetch(base + 'screenshot?' + query)).arrayBuffer()));
+    const pose = 'eye=9,5,9&target=2,1,2&width=320&height=240';
+    const first = await shoot(pose);
+    const repeated = await shoot(pose);
+    assert.deepEqual(repeated, first, 'repeated screenshots of the same pose stay byte-identical');
+  } finally {
+    close();
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test('/screenshot refreshes after a source edit and keeps the same pose stable', { timeout: 120_000 }, async () => {
+  const parent = resolve('cache');
+  await mkdir(parent, { recursive: true });
+  const root = await mkdtemp(join(parent, 'screenshot-refresh-'));
+  await writeFixture(root);
+  const { close, server } = await startLivePreview({
+    request: snapshotRequest(root, 'light-fixture', true),
+    root,
+    port: 0,
+    watchPaths: [],
+    agent: true,
+  });
+  try {
+    const base = `http://127.0.0.1:${(server.address() as { port: number }).port}/`;
+    const before = await waitReady(base);
+    const query = 'eye=9,5,9&target=2,1,2&width=320&height=240';
+    const shoot = async () => Buffer.from(new Uint8Array(await (await fetch(base + 'screenshot?' + query)).arrayBuffer()));
+    const first = await shoot();
+    const source = join(root, 'light-fixture', 'building.mjs');
+    const text = await readFile(source, 'utf8');
+    await writeFile(source, text.replace("s.set(8,1,2,block('stone'))", "s.set(8,1,2,block('stone'));s.set(4,2,2,block('gold_block'))"));
+    const after = await waitReady(base, (state) => state.revision > before.revision);
+    assert.ok(after.revision > before.revision);
+    const second = await shoot();
+    assert.notDeepEqual(second, first, 'changed geometry must change the screenshot');
+    const repeat = await shoot();
+    assert.deepEqual(repeat, second, 'the rebuilt scene stays deterministic');
   } finally {
     close();
     await rm(root, { recursive: true, force: true });
