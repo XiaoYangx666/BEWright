@@ -10,13 +10,14 @@ import { EXIT, UsageError } from './check.js';
 
 export const BUILD_HELP = `bewright build <building> [options]
 
-Generates and checks the model. --export writes Bedrock structure files to
-the building's output/bedrock/ directory.
+Generates and checks the model. By default it does not prepare preview meshes,
+compute lighting or write mesh files. Pass --mesh to check preview geometry.
+--export writes Bedrock structure files to the building's output/bedrock/ directory.
 The check runs on the very model this build produced (same mechanism as bewright check).
 
   --param k=v      override a building parameter (repeatable)
   --out DIR        artifact directory override
-  --cache DIR      mesh cache directory override
+  --mesh           compute preview meshes and lighting in memory
   --export         also write Bedrock .mcstructure / tile files
   --structure-version 1|2
                    .mcstructure layout version (default 1). Version 2 uses int-array
@@ -26,6 +27,7 @@ The check runs on the very model this build produced (same mechanism as bewright
   --strict         treat check warnings (unconfirmed preview geometry) as failure
   --json           print the full build report
   --report         save scenes.json, report.json and manifest.json
+                   (with --mesh, also publish scene chunks under meshes/)
 
 Exit codes: 0 build and check passed, 1 check failed or reported errors, 2 usage/config error.`;
 
@@ -37,7 +39,7 @@ export async function buildCommand(argv: string[]): Promise<number> {
       content: CONTENT_OPTION,
       param: PARAM_OPTION,
       out: { type: 'string' },
-      cache: { type: 'string' },
+      mesh: { type: 'boolean' },
       export: { type: 'boolean' },
       'structure-version': { type: 'string' },
       'no-check': { type: 'boolean' },
@@ -64,7 +66,7 @@ export async function buildCommand(argv: string[]): Promise<number> {
     artifactDir: values.out,
     buildingOutput: true,
     writeMetadata: values.report === true,
-    cacheDir: values.cache,
+    mesh: values.mesh === true,
     export: Boolean(values.export),
     structureVersion: parseMcstructureFormatVersion(values['structure-version']),
     check: !values['no-check'],

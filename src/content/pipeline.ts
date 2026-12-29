@@ -1,10 +1,8 @@
-import { mkdir } from 'node:fs/promises';
 import { join, relative, resolve } from 'node:path';
 import { performance } from 'node:perf_hooks';
 import { Structure, type Box } from '../core/structure.js';
 import type { Components } from '../core/components.js';
 import type { MeshData, MeshDiagnostic } from '../mesh/mesher.js';
-import type { CachedView, MeshCacheIndex } from '../mesh/cache.js';
 import type { LightField as WorldLightField } from '../mesh/light.js';
 import {
   DEFAULT_MCSTRUCTURE_FORMAT_VERSION,
@@ -96,8 +94,8 @@ export type BuildRequest = Readonly<{
   structurePath?: string;
   /** Write scenes.json, report.json and manifest.json. On by default for library callers. */
   writeMetadata?: boolean;
-  /** Mesh cache directory override; relative paths resolve against the project root. */
-  cacheDir?: string;
+  /** Compute preview geometry. With metadata enabled, publish the scene's packed chunks. */
+  mesh?: boolean;
   /** Run the building's own check(); on by default. */
   check?: boolean;
   /** Treat check warnings as publication blockers. */
@@ -118,9 +116,10 @@ export type BuiltView = Readonly<{
   quads: number;
   diagnostics: readonly MeshDiagnostic[];
   /** `reused` means an identical mesh was already built for an earlier view. */
-  meshSource: 'built' | 'partial' | 'reused' | 'cached';
+  meshSource: 'built' | 'reused';
   meshMs: number;
-  cacheMs: number;
+  meshWriteMs: number;
+  chunks: number;
 }>;
 
 export type BuildResult = Readonly<{
@@ -131,7 +130,6 @@ export type BuildResult = Readonly<{
   inspect: ReturnType<Structure['inspect']>;
   views: readonly BuiltView[];
   artifactDir: string;
-  cacheDir: string;
   exported: boolean;
   structureFile: string | null;
   /** Set when tiled export was used above the single-file budget; recommend direct world import. */
@@ -157,13 +155,13 @@ function defaultViews(definition: BuildingDefinition): readonly BuildingView[] {
 }
 
 export function runBuild(loaded: LoadedBuilding, request: BuildRequest = {}): Promise<BuildResult> {
-  return runPipeline(loaded, request, true);
+  return runPipeline(loaded, request, request.mesh !== false);
 }
 
 /** Generate and check once, then publish structure files without preparing any views. */
 export function runStructureExport(
   loaded: LoadedBuilding,
-  request: Omit<BuildRequest, 'export' | 'cacheDir'> = {},
+  request: Omit<BuildRequest, 'export' | 'mesh'> = {},
 ): Promise<BuildResult> {
   return runPipeline(loaded, { ...request, export: true }, false);
 }
@@ -173,170 +171,72 @@ async function buildViews(
   { world, bounds }: GeneratedModel,
   viewModels: ReturnType<typeof modelSession>,
   project: ProjectContext,
-  cacheDir: string,
+  meshDir?: string,
 ) {
-  const [
-    { meshDiagnostics },
-    { sceneMesher },
-    { LightField },
-    { lightWorldHash, readLightCache, writeLightCache },
-    {
-      MESH_CACHE_VERSION,
-      cachedViewUsable,
-      chunkMeshBounds,
-      chunkOrigin,
-      meshChunkPrefix,
-      meshFingerprint,
-      meshConfigFingerprint,
-      meshWorldSignature,
-      pruneMeshCache,
-      readMeshCacheDir,
-      writeMeshCacheIndex,
-      writePackedMeshes,
-    },
-  ] = await Promise.all([
-    import('../mesh/mesher.js'),
-    import('../mesh/scene.js'),
-    import('../mesh/light.js'),
-    import('../mesh/light-cache.js'),
-    import('../mesh/cache.js'),
-  ]);
-  await mkdir(cacheDir, { recursive: true });
+  const [{ meshDiagnostics }, { sceneMesher }, { LightField }, { chunkOrigin, meshChunkPrefix, meshFingerprint, writePackedMeshes }] =
+    await Promise.all([
+      import('../mesh/mesher.js'),
+      import('../mesh/scene.js'),
+      import('../mesh/light.js'),
+      import('../mesh/artifacts.js'),
+    ]);
   let light: WorldLightField | undefined;
   let lightMs = 0;
-  let lightCacheMs = 0;
-  let lightSource: 'computed' | 'restored' | 'unused' = 'unused';
-  const cached = await readMeshCacheDir(cacheDir);
-  const cacheIndex: MeshCacheIndex = { version: MESH_CACHE_VERSION, views: {} };
-  const worldSignature = meshWorldSignature(world);
-  cacheIndex.world = worldSignature;
-  const oldWorld = cached.index.world;
-  const changed = oldWorld
-    ? new Set(
-        [...new Set([...Object.keys(oldWorld.chunks), ...Object.keys(worldSignature.chunks)])].filter(
-          (key) => oldWorld.chunks[key] !== worldSignature.chunks[key],
-        ),
-      )
-    : undefined;
-  // Sky light can travel down the entire column; block light travels at most
-  // 15 blocks horizontally. Include the adjacent X/Z chunk columns and all Y.
-  const dirtyColumns = new Set<string>();
-  if (changed)
-    for (const key of changed) {
-      const [cx, , cz] = key.split(',').map(Number);
-      for (let dx = -1; dx <= 1; dx++) for (let dz = -1; dz <= 1; dz++) dirtyColumns.add(`${cx + dx},${cz + dz}`);
-    }
-  if (oldWorld && cached.index.light && changed?.size === 0 && cached.index.light.world === lightWorldHash(oldWorld))
-    cacheIndex.light = cached.index.light;
-  const mainLight = async () => {
-    if (light) return light;
-    if (oldWorld && cached.index.light && changed) {
-      const restored = await readLightCache(cacheDir, cached.index.light, world, lightWorldHash(oldWorld));
-      if (restored) {
-        restored.applyWorld(world, changed);
-        light = restored;
-        lightSource = 'restored';
-        return light;
-      }
-    }
-    light = LightField.compute(world);
-    lightSource = 'computed';
-    return light;
-  };
   const scenes: Record<string, unknown> = {};
   const builtViews: BuiltView[] = [];
   const meshDiagnosticsByView: { view: string; diagnostics: readonly MeshDiagnostic[] }[] = [];
   /** Fingerprint -> mesh already produced in this run; identical views share it. */
-  const produced = new Map<string, CachedView>();
+  const produced = new Map<string, Pick<BuiltView, 'chunkFiles' | 'chunks' | 'quads' | 'diagnostics'>>();
 
   const t = performance.now();
   for (const view of defaultViews(definition)) {
     const region = view.region ?? bounds;
     const targetWorld = view.build ? viewModels.preview(viewModels.generate(view.build).world, region) : world;
-    // Views that differ only by camera (a common case) fingerprint identically:
-    // they reuse both the mesh data and its packed files instead of remeshing.
-    // The preview always uses lighting, but a cached mesh already contains it.
-    // Fingerprinting must precede light computation so a cache hit skips the
-    // full-world light pass entirely.
     const fingerprint = meshFingerprint(targetWorld, region, view.style ?? {}, true);
-    const config = meshConfigFingerprint(region, view.style ?? {}, true);
     let entry = produced.get(fingerprint);
     let meshSource: BuiltView['meshSource'] = 'reused';
     let meshMs = 0;
-    let cacheMs = 0;
-
-    if (entry === undefined) {
-      const onDisk = cached.index.views[fingerprint];
-      if (cachedViewUsable(onDisk, cached.files)) {
-        entry = onDisk;
-        meshSource = 'cached';
-      } else {
-        const previous =
-          !view.build && changed && changed.size > 0
-            ? Object.values(cached.index.views).find(
-                (candidate) =>
-                  candidate.config === config && candidate.parts && cachedViewUsable(candidate, cached.files),
-              )
-            : undefined;
-        const lightStarted = performance.now();
-        const viewLight = view.build ? LightField.compute(targetWorld) : await mainLight();
-        lightMs += performance.now() - lightStarted;
-        const meshStarted = performance.now();
-        const mesher = sceneMesher(targetWorld, region, view.style ?? {}, viewLight);
-        meshSource = previous ? 'partial' : 'built';
-        const MESH_WRITE_BATCH = 16;
-        const prefix = `m${fingerprint}`;
-        const chunks: string[] = [];
-        const pending: { baseName: string; data: MeshData; origin: number[] }[] = [];
-        let quads = 0;
-        let bytes = 0;
-        const parts: NonNullable<CachedView['parts']> = {};
-        const keys = [...targetWorld.chunks].filter(([, chunk]) =>
-          chunk.origin.every((v, i) => v < region.max[i] && v + 16 > region.min[i]),
-        );
-        const flushPending = async () => {
-          if (!pending.length) return;
-          const flushStarted = performance.now();
-          bytes += await writePackedMeshes(cacheDir, pending);
-          cacheMs += performance.now() - flushStarted;
-          pending.length = 0;
-        };
-        for (const [key] of keys) {
-          const [cx, , cz] = key.split(',').map(Number);
-          const oldPart = previous?.parts?.[key];
-          if (oldPart && !dirtyColumns.has(`${cx},${cz}`)) {
-            chunks.push(key);
-            parts[key] = oldPart;
-            quads += oldPart.quads;
-            continue;
-          }
-          const data = mesher.chunk(key);
-          if (!data || (!data.positions.length && !data.translucentPositions.length)) continue;
-          chunks.push(key);
-          quads += data.quads;
-          const meshBounds = chunkMeshBounds(data);
-          parts[key] = {
-            prefix,
-            quads: data.quads,
-            diagnostics: data.diagnostics,
-            ...(meshBounds ? { bounds: meshBounds } : {}),
-          };
-          pending.push({ baseName: `${prefix}.${key}`, data, origin: chunkOrigin(key) });
-          if (pending.length >= MESH_WRITE_BATCH) await flushPending();
+    let meshWriteMs = 0;
+    if (!entry) {
+      const lightStarted = performance.now();
+      const viewLight = view.build ? LightField.compute(targetWorld) : (light ??= LightField.compute(world));
+      lightMs += performance.now() - lightStarted;
+      const meshStarted = performance.now();
+      const mesher = sceneMesher(targetWorld, region, view.style ?? {}, viewLight);
+      meshSource = 'built';
+      const prefix = 'view-' + produced.size;
+      const chunkFiles: string[] = [];
+      const pending: { baseName: string; data: MeshData; origin: number[] }[] = [];
+      const parts: Pick<MeshData, 'diagnostics'>[] = [];
+      let quads = 0;
+      const flush = async () => {
+        if (!meshDir || !pending.length) return;
+        const started = performance.now();
+        await writePackedMeshes(meshDir, pending);
+        meshWriteMs += performance.now() - started;
+        pending.length = 0;
+      };
+      for (const [key, chunk] of targetWorld.chunks) {
+        if (!chunk.origin.every((v, i) => v < region.max[i] && v + 16 > region.min[i])) continue;
+        const data = mesher.chunk(key);
+        if (!data || (!data.positions.length && !data.translucentPositions.length)) continue;
+        quads += data.quads;
+        parts.push({ diagnostics: data.diagnostics });
+        if (meshDir) {
+          chunkFiles.push(meshChunkPrefix(project.root, meshDir, prefix, key));
+          pending.push({ baseName: prefix + '.' + key, data, origin: chunkOrigin(key) });
+          if (pending.length >= 16) await flush();
         }
-        await flushPending();
-        meshMs = performance.now() - meshStarted - cacheMs;
-        entry = { prefix, chunks, quads, bytes, config, parts, diagnostics: meshDiagnostics(Object.values(parts)) };
       }
+      await flush();
+      meshMs = performance.now() - meshStarted - meshWriteMs;
+      entry = { chunkFiles, chunks: parts.length, quads, diagnostics: meshDiagnostics(parts) };
       produced.set(fingerprint, entry);
     }
 
     const viewDiagnostics = entry.diagnostics;
     meshDiagnosticsByView.push({ view: view.name, diagnostics: viewDiagnostics });
-    const chunkFiles = entry.chunks.map((key) =>
-      meshChunkPrefix(project.root, cacheDir, entry.parts?.[key]?.prefix ?? entry.prefix, key),
-    );
-    cacheIndex.views[fingerprint] = entry;
+    const { chunkFiles, chunks } = entry;
     builtViews.push({
       name: view.name,
       region,
@@ -346,7 +246,8 @@ async function buildViews(
       diagnostics: viewDiagnostics,
       meshSource,
       meshMs,
-      cacheMs,
+      meshWriteMs,
+      chunks,
     });
     scenes[view.name] = {
       bounds: region,
@@ -362,14 +263,7 @@ async function buildViews(
     };
   }
   const meshMs = performance.now() - t - lightMs;
-  if (light) {
-    const lightCacheStarted = performance.now();
-    cacheIndex.light = await writeLightCache(cacheDir, light, lightWorldHash(worldSignature));
-    lightCacheMs = performance.now() - lightCacheStarted;
-  }
-  await writeMeshCacheIndex(cacheDir, cacheIndex);
-  await pruneMeshCache(cacheDir, cached.files, cacheIndex);
-  return { scenes, builtViews, meshDiagnosticsByView, meshMs, lightMs, lightCacheMs, lightSource };
+  return { scenes, builtViews, meshDiagnosticsByView, meshMs, lightMs, lightSource: produced.size ? 'computed' : 'unused' };
 }
 
 async function publishStructures(
@@ -454,11 +348,6 @@ async function runPipeline(loaded: LoadedBuilding, request: BuildRequest, mesh: 
   const artifactDir = managedOutput
     ? await buildingOutputDir(loaded, request.export ? 'bedrock' : 'diagnostics', project)
     : outputDir(project, request.artifactDir ?? definition.artifacts, join(project.artifacts, definition.id));
-  const cacheDir = outputDir(
-    project,
-    request.cacheDir ?? (mesh ? definition.cache : undefined),
-    join(project.cache, 'meshes', definition.id),
-  );
   const started = Date.now();
   const resolvedArgs = request.args ?? resolveBuildingArgs(definition.params);
   const viewModels = modelSession(definition, resolvedArgs);
@@ -477,22 +366,23 @@ async function runPipeline(loaded: LoadedBuilding, request: BuildRequest, mesh: 
   const blocked = request.export === true && checkBlocksOutput(check, request.strict);
   const exported = request.export === true && !blocked;
   const writeMetadata = request.writeMetadata !== false && !blocked;
-  const { scenes, builtViews, meshDiagnosticsByView, meshMs, lightMs, lightCacheMs, lightSource } =
+  const { scenes, builtViews, meshDiagnosticsByView, meshMs, lightMs, lightSource } =
     mesh && !blocked
-      ? await buildViews(definition, generated, viewModels, project, cacheDir)
+      ? await buildViews(definition, generated, viewModels, project, writeMetadata ? join(artifactDir, 'meshes') : undefined)
       : {
           scenes: {},
           builtViews: [],
           meshDiagnosticsByView: [],
           meshMs: 0,
           lightMs: 0,
-          lightCacheMs: 0,
           lightSource: 'unused',
         };
 
   const structureVersion = request.structureVersion ?? DEFAULT_MCSTRUCTURE_FORMAT_VERSION;
   const files: string[] = [];
   if (writeMetadata) {
+    const prefixes = new Set(builtViews.flatMap((view) => view.chunkFiles));
+    for (const prefix of prefixes) files.push(resolve(project.root, prefix + '.bin'));
     const sceneFile = join(artifactDir, 'scenes.json');
     await atomicWrite(sceneFile, JSON.stringify(scenes, null, 2));
     files.push(sceneFile);
@@ -514,10 +404,8 @@ async function runPipeline(loaded: LoadedBuilding, request: BuildRequest, mesh: 
     meshDiagnosticsByView.flatMap((entry) => fromMeshDiagnostics(entry.diagnostics, entry.view)),
   );
 
-  // `meshMs` is the whole view pass; the split below is what actually profiles a
-  // slow build, because cache I/O has historically dominated pure meshing.
   const meshOnlyMs = builtViews.reduce((total, view) => total + view.meshMs, 0);
-  const cacheMs = builtViews.reduce((total, view) => total + view.cacheMs, 0);
+  const meshWriteMs = builtViews.reduce((total, view) => total + view.meshWriteMs, 0);
   const report = {
     id: definition.id,
     name: definition.name,
@@ -525,11 +413,10 @@ async function runPipeline(loaded: LoadedBuilding, request: BuildRequest, mesh: 
     args,
     generateMs,
     lightMs,
-    lightCacheMs,
     lightSource,
     meshMs,
     meshOnlyMs,
-    cacheMs,
+    meshWriteMs,
     exportMs,
     checkMs,
     totalMs: Date.now() - started,
@@ -539,11 +426,11 @@ async function runPipeline(loaded: LoadedBuilding, request: BuildRequest, mesh: 
     components: components?.list(),
     views: builtViews.map((view) => ({
       name: view.name,
-      chunks: view.chunkFiles.length,
+      chunks: view.chunks,
       quads: view.quads,
       meshSource: view.meshSource,
       meshMs: Math.round(view.meshMs),
-      cacheMs: Math.round(view.cacheMs),
+      meshWriteMs: Math.round(view.meshWriteMs),
     })),
     /** Legacy shape kept for readers of older reports. */
     diagnostics: meshDiagnosticsFlat,
@@ -602,7 +489,6 @@ async function runPipeline(loaded: LoadedBuilding, request: BuildRequest, mesh: 
     inspect,
     views: builtViews,
     artifactDir,
-    cacheDir,
     exported,
     structureFile,
     exportNotice,

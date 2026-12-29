@@ -8,7 +8,7 @@ import { minecraftBlock } from '@bewright/blocks';
 import { applyBedrockWallConnections } from '@bewright/blocks/connections';
 import { defineBuilding } from '@bewright/authoring/definition';
 import { sceneMesher, unpackMeshData } from '@bewright/preview';
-import { chunkOrigin } from '../../src/mesh/cache.js';
+import { chunkOrigin } from '../../src/mesh/artifacts.js';
 import { buildShardedMeshes, forEachBuiltTile, tileRegions } from '../../src/content/tiles.js';
 
 const stone = minecraftBlock('stone');
@@ -94,10 +94,10 @@ test('sharded unlit build matches full build wall connections and packed chunk g
   assert.equal(tileCount, 4);
 
   // Compare sharded packed mesh output against full mesher output
-  const cacheDir = await mkdtemp(join(tmpdir(), 'bewright-sharded-'));
+  const meshDir = await mkdtemp(join(tmpdir(), 'bewright-sharded-'));
   try {
     const sharded = await buildShardedMeshes(definition, {}, {
-      cacheDir,
+      meshDir,
       prefix: 'm0000000000000001',
       lit: false,
     });
@@ -111,13 +111,13 @@ test('sharded unlit build matches full build wall connections and packed chunk g
       fullQuads += expected.quads;
       const part = sharded.entry.parts![key]!;
       assert.ok(part.bounds, `chunk ${key} should record geometry AABB`);
-      const bytes = await readFile(join(cacheDir, `${part.prefix}.${key}.bin`));
+      const bytes = await readFile(join(meshDir, `${part.prefix}.${key}.bin`));
       const actual = unpackMeshData(bytes, chunkOrigin(key));
       assert.deepEqual(actual.positions, expected.positions, `positions mismatch for ${key}`);
       assert.deepEqual(actual.colors, expected.colors, `colors mismatch for ${key}`);
     }
     assert.equal(sharded.entry.quads, fullQuads);
   } finally {
-    await rm(cacheDir, { recursive: true, force: true });
+    await rm(meshDir, { recursive: true, force: true });
   }
 });

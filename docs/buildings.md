@@ -94,7 +94,6 @@ export default defineBuilding({
 | `tiles` | 否 | 分片方案；`false` 禁用分片，单文件仍须满足体积上限 |
 | `editions` | 否 | 默认 `["bedrock"]` |
 | `artifacts` | 否 | 库调用 `runBuild` 的产物目录配置。CLI 默认使用建筑的 `output/`，配置 `outputRoot` 时使用其下的分类目录，也可用 `--out` 显式覆盖 |
-| `cache` | 否 | 网格缓存目录，默认 `cache/meshes/<id>` |
 | `check(ctx)` | 否 | 建筑自有校验；可抛错或返回结构化诊断 |
 | `previewPlaceholderBlocks` | 否 | 允许使用占位预览几何的方块完整名称名单（如 `minecraft:chest`）；这些方块只报警告，不影响导出数据 |
 
@@ -212,7 +211,7 @@ params: {
 
 | 字段 | 说明 |
 |---|---|
-| `name` | 小写 slug，用于报告中的视图键与截图名；网格缓存按内容指纹寻址 |
+| `name` | 小写 slug，用于报告中的视图键与截图名；同次构建内仅机位不同的视图共享网格 |
 | `build` | 该视图单独使用另一个模型（例如剖切或参数变体） |
 | `region` | 该视图的预览网格范围，默认 `bounds`；不改变结构导出或世界写入区域 |
 | `view` | `iso \| top \| front \| side`，默认 `iso` |

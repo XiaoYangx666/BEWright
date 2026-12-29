@@ -1,4 +1,4 @@
-import { meshChunkDecoderSource } from '../../mesh/cache.js';
+import { meshChunkDecoderSource } from '../../mesh/artifacts.js';
 
 /** Kept as a browser module so the CLI needs no frontend bundler. */
 export function livePage(storageKey: string, background = '#181a20', agent = false) {

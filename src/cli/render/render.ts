@@ -1,7 +1,7 @@
 import { readFile, readdir, stat } from 'node:fs/promises';
 import { resolve, sep } from 'node:path';
 import { PROJECT_ROOT, atomicWrite, fileRecord } from '../../project/paths.js';
-import { chunkOrigin, unpackMeshData } from '../../mesh/cache.js';
+import { chunkOrigin, unpackMeshData } from '../../mesh/artifacts.js';
 import type { MeshData, QuadMesh } from '@bewright/preview';
 import type { RasterInput } from '@bewright/raster';
 import type { Box, Vec3 } from '../../core/structure.js';

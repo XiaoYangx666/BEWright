@@ -61,7 +61,7 @@ src/                          工具本体与兼容入口（可独立发布）
 ├── core/                     转导 @bewright/core（旧 bewright/core 子路径继续可用）
 ├── blocks/                   转导 @bewright/blocks（旧 bewright/blocks 子路径继续可用）
 ├── structure/                转导 @bewright/structure（bewright/structure 公共子路径）
-├── mesh/                     磁盘缓存及 @bewright/preview 网格入口的转导
+├── mesh/                     场景产物写入及 @bewright/preview 网格入口的转导
 ├── preview/                  诊断标记及 @bewright/preview 入口的转导
 ├── targets/                  世界导出与写入目标
 │   ├── bedrock/              world.ts（直接写入）、create.ts（新建世界）
@@ -123,7 +123,7 @@ src/                          工具本体与兼容入口（可独立发布）
 building.ts (defineBuilding)
       │  build(args) → Structure | Components
       ▼
-   Structure ──► sceneMesher ──► build 的磁盘缓存 / preview 的内存网格 ──► raster 或 Three.js
+   Structure ──► sceneMesher ──► 内存网格 ──► raster 或 Three.js
       │
       ├──► exportMcstructure（仅 --export）──► .mcstructure / tile-*.mcstructure + assembly.json
       ├──► @bewright/world/bedrock（writeStructureToWorld / placeStructureInWorld）──► Bedrock 世界
@@ -148,7 +148,7 @@ const png = encodePng(1280, 960, frame.rgb);
 
 `rasterize` 接受 `MeshData`、`unpackMeshData` 返回的数组通道或 `QuadWriter.finishMesh()` 生成的 `QuadMesh`，输出从上至下排列的 sRGB 字节。提供 `eye` 和 `target` 时使用垂直视场角 65° 的透视相机，先裁剪近远平面，再按倒数深度插值。正交相机支持按几何或边界取景。半透明三角形在所有区块间按平均深度从远到近混合（使用紧凑 `Float32Array` 缓冲，112 B/三角形），相交面可能出现次序误差。ASCII 文字使用内置点阵字形，其他字符通过 `fontkit` 读取系统字体绘制；找不到字体时显示方框，可用 `BEWRIGHT_FONT` 指定字体文件。支持 `TextureBatch` 纹理（`opaque` / `cutout` / `blend`）。
 
-对于超大型场景，推荐使用 `createRasterSession(options)`（`push(mesh)` / `finish()`）逐区块流式送入并立即释放网格；`fit: 'bounds'` 与透视 `eye` 相机均可直接流式渲染（`fit: 'geometry'` 无 `eye` 时需预先确定相机，会显式报错）。`renderCpuScenes` 对单场景且满足流式条件的静态渲染默认走此路径。
+对于超大型场景，推荐使用 `createRasterSession(options)`（`push(mesh)` / `pushPacked(buffer, origin)` / `finish()`）逐区块流式送入并立即释放网格；`fit: 'bounds'` 与透视 `eye` 相机均可直接流式渲染（`fit: 'geometry'` 无 `eye` 时需预先确定相机，会显式报错）。`pushPacked` 通过 `parsePackedMesh` 直接读取常驻打包缓冲，不在整场景范围展开数组。静态预览与实时预览都只在进程内复用网格，不写磁盘缓存；常驻服务的 `/screenshot` 按区块消费打包缓冲，单张截图不再解包整场景。
 
 `LightField.computeWindow(world, region, halo = CHUNK)` 提供只读窗口化光照基线，仅对 `region` 水平外扩 `halo`（默认 16 格）内的区块分配 `cost` / `block` / `sky` 网格并跳过 `cellSignatures`；`recomputeSky` 仍对齐全局垂直范围，使核心区内光照与全量 `LightField.compute(world)` 一致。
 
@@ -162,7 +162,7 @@ const png = encodePng(1280, 960, frame.rgb);
 
 模型基准：从仓库根执行 `bun --conditions=bewright-src tools/bench-model.ts examples/demo-arch`，最后一个参数可替换为可信建筑目录。每次单独启动进程，使用默认建筑参数，记录构筑、统计、预览准备的耗时和截至各阶段的进程 RSS 高水位（MiB），以及调色板和区块内容的 SHA-256。高水位包含运行时，不能当作阶段净分配量。基准不生成网格、不写世界。`Components` 追加时直接覆盖，替换时遍历旧层及新层独有的非 VOID 格，避免维护逐格坐标表。装配仍会保留完整模型；`import --layout` 的合成结果也仍是完整 `Structure`。
 
-`content/pipeline.ts` 负责建筑构建与 Bedrock 结构导出。两者各生成一次，经统一模型检查后才发布结构文件；纯结构导出不准备预览视图。预览、导入与 Java 导出分别组合模型阶段，保持各自的检查默认值：普通预览、导入和 Java 导出仍不执行建筑 `check()`。
+`content/pipeline.ts` 负责建筑构建与 Bedrock 结构导出。两者各生成一次，经统一模型检查后才发布结构文件；纯结构导出和普通 CLI `build` 默认都不准备预览视图，`build --mesh` 才会准备。预览、导入与 Java 导出分别组合模型阶段，保持各自的检查默认值：普通预览、导入和 Java 导出仍不执行建筑 `check()`。
 
 `packages/preview/src/scene.ts` 是批量构建、静态预览与实时增量预览共同使用的逐区块场景计算入口，统一选区过滤和预览样式解析；光照计算、磁盘缓存、实时失效范围及发布时机仍由各调用方管理。`ChunkMeshes` 保留为现有公共 API。`cli/render/prepare.ts` 负责预览准备，CLI 解析参数并输出结果；实时 worker 接收数据型 `SnapshotRequest` 后直接准备快照，不再重新调用 CLI。
 
@@ -217,9 +217,9 @@ ModelCheckSummary { status, executed, severity, counts, diagnostics }
 
 纯重构可能改变调色板分配顺序。逐格比较方块名称、状态、显式空气和 VOID，可以判断最终模型是否一致。
 
-`cache/meshes/<id>/` 是**读写缓存**，不是单向输出：网格按「世界内容 + 区域 + 配色 + 是否光照 + 缓存版本」的内容指纹寻址，指纹相同就直接复用磁盘上的打包文件，既不重新网格化也不重写。因此只差机位的多个视图（全模型共用同一批缓冲）只网格化一次，模型未变的后续 `bewright build` 可复用网格，但仍会生成模型并验证缓存。冷构建时每满 16 个区块即分批调用 `writePackedMeshes()` 落盘并清空缓冲，同时在索引 `parts[key].bounds` 中记录逐区块几何 AABB。报告里 `meshMs` 是整个视图阶段，`meshOnlyMs` 与 `cacheMs` 才是网格与缓存 I/O 的分项——排查构建变慢时看后两项。
+`build --mesh` 在内存中计算网格与光照。同次构建中，世界内容、区域、配色和光照设置相同的视图共享网格，切换机位无需重新计算。常驻预览仍在进程内增量更新。每次新的构建独立计算，不读取上次的网格或光照。
 
-局部修改时，索引还保存上次模型的逐区块语义指纹和每个网格文件的来源。构建比较变化区块，复用未受几何及光照影响的旧文件。`light.bin` 保存方块光、天空光和逐格光照签名，使用模型指纹及校验和验证；命中后 `LightField.applyWorld()` 修复变化区块的方块光，不透明度变化时只重算相邻两圈区块列的天空光。区块拓扑变化、缓存损坏或版本不兼容时回退到完整光照计算。报告中的 `lightSource` 区分 `computed`、`restored` 和 `unused`，`lightCacheMs` 记录光照快照写入耗时。
+`build --mesh --report` 按每批最多 16 个区块写入 `meshes/`，报告的 `scenes.json` 和 `manifest.json` 引用本次输出。`meshOnlyMs` 统计网格计算，`meshWriteMs` 统计打包及写入。`lightSource` 取 `computed` 或 `unused`。
 
 冷构建时，网格器直接访问目标区块，并在同一模型的区块间共享调色板颜色、透明度与不依赖邻居的几何；楼梯和栅栏仍按邻居逐格生成。天空光直射列在同一区块内直接读取光照成本数组，减少逐格区块定位。两处都只改变计算路径，打包网格与光照结果应和完整旧路径一致。
 
@@ -296,7 +296,7 @@ Bedrock 存档读写已全部迁入纯 TypeScript：`@bewright/leveldb`（LevelD
 
 ## 项目与公共入口
 
-`runBuild(loaded, { project: createProjectContext(root) })` 可显式选择产物与网格缓存的项目根；路径必须留在该根内，scenes/manifest 的相对路径也使用同一根。`fileRecord`、`manifest` 和 `describeBuilding` 支持对应上下文，manifest 的工具版本来自 BEWright 自身包。旧 `PROJECT_ROOT`/`ARTIFACT_ROOT`/`CACHE_ROOT`/`WORLD_ROOT` 和不传上下文的调用保持默认行为。
+`runBuild(loaded, { project: createProjectContext(root) })` 可显式选择产物的项目根；路径必须留在该根内，scenes/manifest 的相对路径也使用同一根。`fileRecord`、`manifest` 和 `describeBuilding` 支持对应上下文，manifest 的工具版本来自 BEWright 自身包。旧 `PROJECT_ROOT`/`ARTIFACT_ROOT`/`CACHE_ROOT`/`WORLD_ROOT` 和不传上下文的调用保持默认行为。
 
 CLI 以当前工作目录作为工作区，用于发现内容、配置和写入产物。工具自己的运行时及浏览器依赖从工具安装目录解析。生成阶段缓存写入工作区，可读取工作区外的源文件作为指纹输入。程序化传入的 `ProjectContext` 用于指定构建输出，CLI 的其他工作区设置仍由进程当前目录决定。
 
@@ -306,14 +306,14 @@ CLI 以当前工作目录作为工作区，用于发现内容、配置和写入�
 |---|---|---|
 | 建筑的 `output/`（配置 `outputRoot` 时为其下的分类目录） | PNG、结构或本地世界。报告通过 `--report` 按需生成 | 截图、结构和报告可重建 |
 | `artifacts/` | 历史交付和显式指定的输出 | 视文件内容而定 |
-| `cache/meshes/<id>/` | 每区块一个压缩打包二进制 + `index.json` 索引 | 是 |
+| 构建报告目录下的 `meshes/` | `--mesh --report` 生成的打包区块文件 | 是 |
 | `cache/generation/` | 建筑显式接入的生成阶段快照 | 是 |
 | `worlds/` | 本地清单存档、隔离测试世界及备份 | 依据源码、清单及存档游玩记录判断 |
 | `packages/blocks/src/generated/` | 随源码交付的注册表（构建时复制到 `packages/blocks/dist/generated/`） | `bewright registry generate` |
 
 ## 检查与目标边界
 
-- `build` 默认执行标准模型诊断、场景注册的构件检查与建筑 `check()`；`check` 是只生成与检查的入口。命令退出码、跳过检查及结构格式选项见 [CLI](cli.md)。公共检查算子在最终 `Structure` 上检查保护区、支撑、通行与水段契约，建筑特有规则留在建筑中。
+- `build` 默认只生成模型并执行标准模型诊断、场景注册的构件检查与建筑 `check()`；加 `--mesh` 才执行预览网格与光照阶段。`check` 是只生成与检查的入口。命令退出码、跳过检查及结构格式选项见 [CLI](cli.md)。公共检查算子在最终 `Structure` 上检查保护区、支撑、通行与水段契约，建筑特有规则留在建筑中。
 - 预览形状的盒体由 `shapes.ts` 定义；方块到模型的映射结合自动满方块判定、状态族规则与手写条目。覆盖情况用 `blocks --building <id> --report` 查询，不在文档固定数量。
 - Bedrock 墙状态由 `blocks/connections.ts` 在导出或写入前按邻居推导，仅相对两向连接的直段降低柱头。Java 编码器独立推导连接；当前墙的 `up` 按连接方向数量判断，详见 [Java 语义边界](java-world-export.md#语义边界)，不能假定两版规则完全相同。
 - 写入报告的 `placedBlocks` 是实际写入格数（含显式空气），`regionCells` 是包围盒体积。独立回读用于专项诊断：`registry verify` 检查编码器；已注册目标用 `diff` 比较、`export region` 导出区域，其他逐格定位可直接调用世界回读 API 或 `world inspect` / `export region`。追加已有 Bedrock 存档时按导入默认回读；其他日常交付默认不回读。
@@ -334,4 +334,4 @@ tests/fixtures/  独立测试夹具
 
 ### 水体网格
 
-水体网格按相邻几何剔除内部面，包括跨 Chunk 邻接；不同水位保留未被完全覆盖的侧面，region 剖面显露裁切面。此优化不改变方块或流体状态。网格缓存版本已更新，旧缓存自动失效。透明材质保持双面显示，不能用全局单面渲染替代内部面剔除。
+水体网格按相邻几何剔除内部面，包括跨 Chunk 邻接；不同水位保留未被完全覆盖的侧面，region 剖面显露裁切面。此优化不改变方块或流体状态。透明材质保持双面显示，不能用全局单面渲染替代内部面剔除。

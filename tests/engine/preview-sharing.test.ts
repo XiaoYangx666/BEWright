@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { Structure, type Box } from '../../src/core/structure.js';
 import { minecraftBlock } from '../../src/blocks/registry.js';
 import { applyBedrockWallConnections } from '../../src/blocks/connections.js';
-import { meshFingerprint } from '../../src/mesh/cache.js';
+import { meshFingerprint } from '../../src/mesh/artifacts.js';
 
 /**
  * `bewright preview --all-views` meshes, lights and renders every declared view. Views

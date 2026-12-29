@@ -13,8 +13,8 @@ import {
   chunkMeshBounds,
   chunkOrigin,
   writePackedMeshes,
-  type CachedView,
-} from '../mesh/cache.js';
+  type MeshArtifact,
+} from '../mesh/artifacts.js';
 import type { MeshData, MeshDiagnostic } from '../mesh/mesher.js';
 
 export const DEFAULT_TILE_SHARD = 64;
@@ -83,7 +83,7 @@ export async function forEachBuiltTile(
 }
 
 export type ShardedMeshOptions = Readonly<{
-  cacheDir: string;
+  meshDir: string;
   prefix: string;
   shard?: number;
   style?: Readonly<Record<string, string>>;
@@ -93,13 +93,13 @@ export type ShardedMeshOptions = Readonly<{
 }>;
 
 export type ShardedMeshResult = Readonly<{
-  entry: CachedView;
+  entry: MeshArtifact;
   tiles: number;
   version: number;
   buildMs: number;
   lightMs: number;
   meshMs: number;
-  cacheMs: number;
+  meshWriteMs: number;
 }>;
 
 /**
@@ -118,7 +118,7 @@ export async function buildShardedMeshes(
     import('../mesh/mesher.js'),
     import('../mesh/light.js'),
   ]);
-  await mkdir(options.cacheDir, { recursive: true });
+  await mkdir(options.meshDir, { recursive: true });
   const lit = options.lit === true;
   const halo = lit ? CHUNK : 1;
   const shard = options.shard ?? definition.tileShard ?? DEFAULT_TILE_SHARD;
@@ -128,13 +128,13 @@ export async function buildShardedMeshes(
   const tiles = tileRegions(definition.bounds, shard, halo);
   const chunks: string[] = [];
   const seenChunks = new Set<string>();
-  const parts: NonNullable<CachedView['parts']> = {};
+  const parts: NonNullable<MeshArtifact['parts']> = {};
   let quads = 0;
   let bytes = 0;
   let buildMs = 0;
   let lightMs = 0;
   let meshMs = 0;
-  let cacheMs = 0;
+  let meshWriteMs = 0;
 
   for (const tile of tiles) {
     const tBuild = performance.now();
@@ -150,16 +150,16 @@ export async function buildShardedMeshes(
     }
 
     const tMesh = performance.now();
-    const tileCacheStart = cacheMs;
+    const tileWriteStart = meshWriteMs;
     // Pass full `definition.bounds` (not `tile.region`) so the mesher culls
     // internal tile seams against the halo blocks instead of drawing slice caps.
     const mesher = sceneMesher(world, definition.bounds, style, light);
     const pending: { baseName: string; data: MeshData; origin: number[] }[] = [];
     const flushPending = async () => {
       if (!pending.length) return;
-      const tCache = performance.now();
-      bytes += await writePackedMeshes(options.cacheDir, pending);
-      cacheMs += performance.now() - tCache;
+      const tWrite = performance.now();
+      bytes += await writePackedMeshes(options.meshDir, pending);
+      meshWriteMs += performance.now() - tWrite;
       pending.length = 0;
     };
 
@@ -182,7 +182,7 @@ export async function buildShardedMeshes(
       if (pending.length >= MESH_WRITE_BATCH) await flushPending();
     }
     await flushPending();
-    meshMs += performance.now() - tMesh - (cacheMs - tileCacheStart);
+    meshMs += performance.now() - tMesh - (meshWriteMs - tileWriteStart);
   }
 
   return {
@@ -199,6 +199,6 @@ export async function buildShardedMeshes(
     buildMs,
     lightMs,
     meshMs,
-    cacheMs,
+    meshWriteMs,
   };
 }

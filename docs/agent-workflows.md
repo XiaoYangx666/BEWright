@@ -27,7 +27,7 @@ bun dist/cli/index.js preview $buildingId --name review
 bun dist/cli/index.js blocks --building $buildingId --report
 ```
 
-检查构建摘要和建筑目录 `output/previews/` 中的实际 PNG。需要保存详细构建检查时用 `build --report`。`build` 与 Bedrock `export` 默认执行建筑 `check()`；普通预览、导入及 Java 导出不代替这一步。
+检查构建摘要和建筑目录 `output/previews/` 中的实际 PNG。用 `build --report` 保存检查结果，默认 `views` 为空。用 `build --mesh` 计算网格和光照；需要保存完整场景及区块文件时用 `build --mesh --report`。`build` 与 Bedrock `export` 默认执行建筑 `check()`；普通预览、导入及 Java 导出不代替这一步。
 
 需要持续迭代时，在单独终端启动：
 

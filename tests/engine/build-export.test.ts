@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdir, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { defineBuilding } from '../../src/content/definition.js';
 import type { LoadedBuilding } from '../../src/content/load.js';
@@ -97,6 +97,71 @@ test('oversized tiled export warns that structure-block tile import is error-pro
   }
 });
 
+test('plain CLI build skips preview meshes and cache; --mesh reports valid chunks only', async (t) => {
+  await mkdir('cache', { recursive: true });
+  const root = await mkdtemp(join('cache', 'cli-build-default-'));
+  const id = 'cli-build-default-fixture';
+  const building = './' + root;
+  t.mock.method(console, 'log', () => {});
+  try {
+    await writeFile(
+      join(root, 'blockwright.building.json'),
+      JSON.stringify({ schemaVersion: 1, id, name: 'Build default fixture', entry: './building.mjs' }),
+    );
+    const defaultCache = join(root, 'mesh-default');
+    await writeFile(
+      join(root, 'building.mjs'),
+      `
+import { block, defineBuilding, Structure } from 'bewright';
+export default defineBuilding({
+  id: '${id}', name: 'Build default fixture',
+  bounds: { min: [0, 0, 0], max: [2, 2, 2] },
+  views: [{ name: 'main', view: 'iso' }],
+  build() { const world = new Structure(); world.set(0, 0, 0, block('stone')); return world; },
+  check() {},
+});
+`,
+    );
+
+    const plainOut = join(root, 'plain-report');
+    assert.equal(await buildCommand([building, '--report', '--out', plainOut]), 0);
+    await assert.rejects(() => readdir(defaultCache), { code: 'ENOENT' });
+    const plainReport = JSON.parse(await readFile(join(plainOut, 'report.json'), 'utf8'));
+    assert.deepEqual(plainReport.views, []);
+    assert.equal(plainReport.meshMs, 0);
+    assert.equal(plainReport.lightMs, 0);
+    assert.equal(plainReport.lightSource, 'unused');
+    assert.equal(plainReport.check.status, 'passed');
+    assert.deepEqual(JSON.parse(await readFile(join(plainOut, 'scenes.json'), 'utf8')), {});
+    assert.equal(JSON.parse(await readFile(join(plainOut, 'manifest.json'), 'utf8')).validation.check, 'passed');
+
+    const noReport = join(root, 'mesh-only');
+    assert.equal(await buildCommand([building, '--mesh', '--out', noReport]), 0);
+    await assert.rejects(() => readdir(noReport), { code: 'ENOENT' });
+    await assert.rejects(() => buildCommand([building, '--cache', defaultCache]), /cache/);
+    const meshOut = join(root, 'mesh-report');
+    assert.equal(await buildCommand([building, '--mesh', '--report', '--out', meshOut]), 0);
+    const meshReport = JSON.parse(await readFile(join(meshOut, 'report.json'), 'utf8'));
+    assert.equal(meshReport.views.length, 1);
+    assert.ok(meshReport.views[0].chunks > 0);
+    assert.ok(meshReport.views[0].quads > 0);
+    const meshScenes = JSON.parse(await readFile(join(meshOut, 'scenes.json'), 'utf8'));
+    assert.deepEqual(Object.keys(meshScenes), ['main']);
+    assert.ok(meshScenes.main.chunkFiles.length > 0);
+    for (const prefix of meshScenes.main.chunkFiles) {
+      assert.ok((await stat(`${prefix}.bin`)).isFile(), `${prefix}.bin must exist`);
+    }
+
+    const manifest = JSON.parse(await readFile(join(meshOut, 'manifest.json'), 'utf8'));
+    for (const prefix of meshScenes.main.chunkFiles) {
+      assert.ok(prefix.startsWith(meshOut + '/meshes/'));
+      assert.ok(manifest.files.some((file: { path: string }) => file.path === prefix + '.bin'));
+    }
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
 test('CLI delivers a structure beside the building without default metadata', async (t) => {
   await mkdir('cache', { recursive: true });
   const root = await mkdtemp(join('cache', 'minimal-delivery-'));
@@ -112,7 +177,6 @@ import { block, defineBuilding, Structure } from 'bewright';
 export default defineBuilding({
   id: '${id}', name: 'Delivery fixture',
   bounds: { min: [0, 0, 0], max: [2, 2, 2] },
-  cache: ${JSON.stringify(join(root, 'mesh'))},
   build() { const world = new Structure(); world.set(0, 0, 0, block('stone')); return world; },
 });
 `);

@@ -4,7 +4,7 @@ import { block, Structure } from '../../src/core/structure.js';
 import { minecraftBlock } from '../../src/blocks/registry.js';
 import { LightField, lightEmission, lightOpacity } from '../../src/mesh/light.js';
 import { mesh } from '../../src/mesh/mesher.js';
-import { chunkOrigin, unpackMeshData } from '../../src/mesh/cache.js';
+import { chunkOrigin, unpackMeshData } from '../../src/mesh/artifacts.js';
 import { IncrementalPreview, type PreviewSnapshot } from '../../src/preview/incremental.js';
 
 const stone = minecraftBlock('stone'),

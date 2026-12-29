@@ -6,7 +6,7 @@ import { Structure, type Box } from '../../src/core/structure.js';
 import { minecraftBlock as b } from '../../src/blocks/registry.js';
 import { ChunkMeshes } from '../../src/mesh/mesher.js';
 import { sceneMesher } from '../../src/mesh/scene.js';
-import { chunkOrigin, packMeshData, unpackMeshData } from '../../src/mesh/cache.js';
+import { chunkOrigin, packMeshData, unpackMeshData } from '../../src/mesh/artifacts.js';
 import { LightField } from '../../src/mesh/light.js';
 import { IncrementalPreview, type PreviewSnapshot } from '../../src/preview/incremental.js';
 import { createSharedPreview, preparePreviewJob, type PreviewRenderOptions } from '../../src/cli/render/prepare.js';
@@ -160,7 +160,7 @@ test('builds isolate project outputs and generate shared view sources only once'
     assert.equal(viewCalls, 1);
     assert.equal(first.views[2].meshSource, 'reused');
     const second = await runBuild({ ...building, definition }, { project: b, check: false });
-    assert.notEqual(first.cacheDir, second.cacheDir);
+    assert.notEqual(first.artifactDir, second.artifactDir);
     for (const result of [first, second]) {
       const manifest = JSON.parse(await readFile(join(result.artifactDir, 'manifest.json'), 'utf8'));
       assert.equal(manifest.source.package, 'bewright');

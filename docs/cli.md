@@ -59,14 +59,16 @@ bun dist/cli/index.js check demo-arch --no-check           # 跳过构件与建�
 
 ## `bewright build <building>`
 
-生成模型、缓存视图网格并执行场景构件与建筑检查。默认打印一行摘要。`--export` 把 Bedrock 结构文件放在建筑的 `output/bedrock/`，超出单文件上限时按声明的分片方案输出；此时会警告不建议用结构方块逐片导入存档，应改用 `bewright import <id>` 直接写入世界。
+默认只**生成模型、执行标准模型诊断与建筑检查**并打印一行摘要。`--mesh` 额外计算网格、光照及几何诊断，全程在内存中完成。`--export` 把 Bedrock 结构文件放在建筑的 `output/bedrock/`，超出单文件上限时按声明的分片方案输出；此时会警告不建议用结构方块逐片导入存档，应改用 `bewright import <id>` 直接写入世界。
 
-正常流程**不做任何回读验证**；标准模型诊断、场景构件检查与建筑 `check()` 构成静态检查阶段。`createScene` 的构件会自动注册检查，无需另写建筑 `check()`。检查与 `bewright check` 共用同一执行机制，**不会重复生成模型**。
+正常流程**不做任何回读验证**；标准模型诊断、场景构件检查与建筑 `check()` 构成静态检查阶段。`createScene` 的构件会自动注册检查，无需另写建筑 `check()`。检查与 `bewright check` 共用同一执行机制，**不会重复生成模型**。普通导出（`bewright export` 与 `build --export`）同样不需要预览网格。
 
 ```powershell
 bun dist/cli/index.js build demo-arch
 bun dist/cli/index.js build demo-arch --param height=6
 bun dist/cli/index.js build demo-arch --report --out artifacts/arch-build --param height=6
+bun dist/cli/index.js build demo-arch --mesh                       # 内存中计算网格及光照
+bun dist/cli/index.js build demo-arch --mesh --report --out artifacts/demo-arch
 bun dist/cli/index.js build demo-arch --export            # 需要结构文件时才加
 ```
 
@@ -74,15 +76,17 @@ bun dist/cli/index.js build demo-arch --export            # 需要结构文件�
 |---|---|
 | `--param k=v` | 覆盖建筑参数（可重复） |
 | `--out DIR` | 产物目录覆盖 |
-| `--cache DIR` | 网格缓存目录覆盖 |
+| `--mesh` | 启用预览网格、光照和几何诊断；与 `--report` 一起使用时输出网格文件 |
 | `--export` | 额外导出 Bedrock 结构文件：未超出单文件上限时写单个 `<id>.mcstructure`；超出上限且声明了 `tiles` 时写分片与 `assembly.json`，并提示改用 `bewright import` |
 | `--structure-version 1\|2` | `.mcstructure` 布局版本，默认 `1`；`2` 用 IntArrayTag 存 `block_indices` 并省略空的第二层，实际大小随模型变化，需要 Bedrock 26.50（1.26.50）及以上才能加载 |
 | `--no-check` | 跳过场景注册的构件检查与建筑自己的 `check()` |
 | `--strict` | 把检查警告也算作失败 |
 | `--json` | 输出完整报告 |
-| `--report` | 写入 `scenes.json`、`report.json` 和 `manifest.json`，默认放在 `output/diagnostics/`，与 `--export` 同用时放在结构目录 |
+| `--report` | 写入 `scenes.json`、`report.json` 和 `manifest.json`，默认放在 `output/diagnostics/`，与 `--export` 同用时放在结构目录；未启用网格时 `views` 为空、`scenes.json` 为 `{}`，不会留下指向未生成 chunk 文件的路径 |
 
-退出码：0 构建完成且无阻断诊断 / 1 检查失败 / 2 用法错误。建筑未声明检查或传入 `--no-check` 时仍可返回 0，检查状态以终端摘要或 `--json` 中的 `check` 字段为准。网格缓存在 `cache/meshes/<id>/`。
+退出码：0 构建完成且无阻断诊断 / 1 检查失败 / 2 用法错误。建筑未声明检查或传入 `--no-check` 时仍可返回 0，检查状态以终端摘要或 `--json` 中的 `check` 字段为准。
+
+原 `build --cache DIR` 和建筑定义的 `cache` 字段已移除。需要保存场景时改用 `--mesh --report --out DIR`：`scenes.json` 的 `chunkFiles` 是相对项目根的路径前缀，追加 `.bin` 即可读取 `DIR/meshes/` 中的文件。后续构建不会读取这些文件。程序 API `runBuild()` 默认仍准备预览网格，可传 `mesh: false` 跳过，或传 `writeMetadata: false` 仅在内存中计算；`runStructureExport()` 始终不网格化。
 
 报告里的诊断分为模型、建筑检查和预览：`modelDiagnostics`（模型不变量）、`buildingDiagnostics`（建筑检查，含对象与坐标）、`previewDiagnostics`（洋红占位几何等预览问题）、`diagnosticsUnified`（三者合并）；`check.diagnostics` 保存检查的完整结论。`diagnostics` 字段保留旧的预览网格诊断形状以兼容既有读者。
 
@@ -166,7 +170,8 @@ WASD 前后左右移动，Q/E 升降，Shift 加速；速度滑块控制移动�
 没有逐区块磁盘文件。生成或网格失败时保留上次成功画面，修复源码后自动恢复。
 
 `--watch` 选择一个视图，不支持组合 `--all-views`、`--list`、`--no-render`。静态 PNG 预览是另一条路径
-（见上一节）：网格只在内存里交给渲染器，不落盘，也不需要常驻服务。日志的 `meshMs` 包含区块比较、
+（见上一节）：网格只在内存里交给渲染器，不落盘，也不需要常驻服务；同一命令内按内容与参数在进程内复用网格。
+常驻预览同样不写磁盘网格缓存，全部材质与网格缓冲只在进程内复用。日志的 `meshMs` 包含区块比较、
 网格与打包，`lightMs` 为本次光照修复，`totalMs` 还包含生成进程及模型传输；这些都不是游戏帧率或
 浏览器显示耗时。
 
@@ -197,6 +202,8 @@ Invoke-WebRequest "http://127.0.0.1:4100/screenshot?eye=113,178,78&target=98,70,
 agent 的完整闭环：改建筑源码 → 服务自动增量重建（耗时取决于模型与环境）→
 `POST /lighting` 调氛围（零重建）→ `POST /camera` 取景 → `GET /screenshot` 自查 → 再改。
 `/screenshot` 与服务端渲染不依赖 Playwright、Chrome 或图形环境；构建未就绪返回 409。
+截图直接逐区块消费常驻内存里的打包网格缓冲并流式送入光栅化器，不展开整场景网格副本，也不写磁盘缓存；
+重复请求同一机位输出一致，源码修改后由增量重建更新对应区块，失败时保留上次成功画面。
 
 ### 预览光照
 
@@ -542,7 +549,7 @@ bun dist/cli/index.js clean --game --keep 1 --force
 bun dist/cli/index.js clean --no-cache --no-tmp
 ```
 
-`--game` 只识别带有效 BEWright 创建标记的世界。`--no-cache` / `--no-tmp` 缩小默认扫描范围；`--force` 允许在 Minecraft 运行时执行 `--game --apply`，只在前述路径已核对时使用。清掉网格缓存后，需要使用旧网格的脚本可重新运行 `build`。
+`--game` 只识别带有效 BEWright 创建标记的世界。`--no-cache` / `--no-tmp` 缩小默认扫描范围；`--force` 允许在 Minecraft 运行时执行 `--game --apply`，只在前述路径已核对时使用。
 
 ## 工作区配置
 

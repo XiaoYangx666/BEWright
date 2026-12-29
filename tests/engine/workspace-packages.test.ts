@@ -39,7 +39,7 @@ import * as srcPreviewSelection from '../../src/preview/selection.js';
 import * as srcPreviewIncremental from '../../src/preview/incremental.js';
 import * as srcMesh from '../../src/mesh/index.js';
 import * as srcMeshMesher from '../../src/mesh/mesher.js';
-import * as srcMeshCache from '../../src/mesh/cache.js';
+import * as srcMeshArtifacts from '../../src/mesh/artifacts.js';
 import * as srcTargets from '../../src/targets/index.js';
 import * as srcTargetsViews from '../../src/targets/bedrock/views.js';
 import * as srcTargetsJava from '../../src/targets/java/index.js';
@@ -150,7 +150,7 @@ test('workspace preview and legacy entries share camera, selection, mesh, packed
 
   for (const [entry, mod] of Object.entries({
     '@bewright/preview': workspacePreview,
-    'src/mesh/cache.ts': srcMeshCache,
+    'src/mesh/artifacts.ts': srcMeshArtifacts,
   })) {
     assert.equal(mod.packMeshData, workspacePreview.packMeshData, `${entry} packMeshData identity`);
   }

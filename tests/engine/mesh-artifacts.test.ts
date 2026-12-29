@@ -1,26 +1,23 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises';
+import { readFile, readdir, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { Structure, type Box } from '../../src/core/structure.js';
 import { minecraftBlock } from '../../src/blocks/registry.js';
 import { mesh } from '../../src/mesh/mesher.js';
 import { defineBuilding, type BuildingDefinition } from '../../src/content/definition.js';
 import { runBuild } from '../../src/content/pipeline.js';
-import { LIGHT_CACHE_FILE } from '../../src/mesh/light-cache.js';
 import type { DiscoveredBuilding } from '../../src/content/discover.js';
 import {
   MESH_BUFFERS,
   MESH_CACHE_VERSION,
-  MESH_INDEX_FILE,
-  cachedViewUsable,
   chunkOrigin,
   meshChunkDecoderSource,
   meshFingerprint,
   packMeshData,
-  readMeshCacheDir,
+  parsePackedMesh,
   unpackMeshData,
-} from '../../src/mesh/cache.js';
+} from '../../src/mesh/artifacts.js';
 
 /** Scratch directories must stay inside the project; cache/ is regenerable. */
 const scratch = (suffix: string) => join('cache', `test-mesh-cache-${suffix}`);
@@ -119,6 +116,50 @@ test('the browser reader agrees with the node reader on real chunks', () => {
   assert.equal(decode.decodeMeshChunk(new Uint8Array(8), origin), null, 'foreign bytes are not a chunk');
 });
 
+test('raw light and alpha blocks round-trip through parsed and unpacked chunks', () => {
+  const count = 300;
+  const positions = new Float32Array(count * 3);
+  const colors = new Float32Array(count * 3);
+  const lights = new Float32Array(count);
+  const skies = new Float32Array(count);
+  const translucentAlphas = new Float32Array(count);
+  for (let i = 0; i < count; i++) {
+    positions[i * 3] = i * 0.01;
+    colors[i * 3] = 0.25;
+    colors[i * 3 + 1] = 0.5;
+    colors[i * 3 + 2] = 0.75;
+    lights[i] = 0.31;
+    skies[i] = 0.67;
+    translucentAlphas[i] = i / count;
+  }
+  const data = {
+    diagnostics: [],
+    positions,
+    colors,
+    lights,
+    skies,
+    translucentPositions: positions.slice(),
+    translucentColors: colors.slice(),
+    translucentLights: lights.slice(),
+    translucentSkies: skies.slice(),
+    translucentAlphas,
+    quads: count / 3,
+    translucentQuads: count / 3,
+    chunks: 1,
+  };
+  const packed = packMeshData(data, origin);
+  // Raw light (bit 2) and raw translucent alpha (bit 8) fallback blocks.
+  assert.ok(packed.readUInt32LE(12) & 2);
+  assert.ok(packed.readUInt32LE(12) & 8);
+  const parsed = parsePackedMesh(packed, origin);
+  assert.equal(parsed.opaqueLight.kind, 'raw');
+  assert.equal(parsed.translucentAlphas.kind, 'raw');
+  assert.equal(parsed.opaqueVerts, count);
+  assert.equal(parsed.translucentVerts, count);
+  const restored = unpackMeshData(packed, origin);
+  for (const name of MESH_BUFFERS) assert.deepEqual([...restored[name]], [...data[name]], name);
+});
+
 test('the packed header is self-describing and rejects foreign or stale files', () => {
   const packed = packMeshData(mesh(sampleWorld(), undefined, '0,0,0'), origin);
   assert.equal(packed.readUInt32LE(0), 0xb10d1e56);
@@ -152,45 +193,6 @@ test('the fingerprint tracks content, region, style and lighting but not chunk o
   assert.equal(meshFingerprint(rebuilt, region, {}, true), base);
 });
 
-test('a cached view is usable only while every packed chunk is present', async () => {
-  const dir = scratch('usable');
-  await rm(dir, { recursive: true, force: true });
-  const data = packMeshData(mesh(sampleWorld(), undefined, '0,0,0'), origin);
-  try {
-    await mkdir(dir, { recursive: true });
-    const view = { prefix: 'm0123456789abcdef', chunks: ['0,0,0'], quads: 96, bytes: data.length, diagnostics: [] };
-    await writeFile(join(dir, `${view.prefix}.0,0,0.bin`), data);
-    const present = (await readMeshCacheDir(dir)).files;
-    assert.equal(cachedViewUsable(view, present), true);
-    assert.equal(cachedViewUsable({ ...view, chunks: ['0,0,0', '1,0,0'] }, present), false, 'a missing chunk is a miss');
-    assert.equal(cachedViewUsable(undefined, present), false);
-  } finally {
-    await rm(dir, { recursive: true, force: true });
-  }
-});
-
-test('a missing or stale index is a cache miss rather than a failure', async () => {
-  const dir = scratch('index');
-  try {
-    await rm(dir, { recursive: true, force: true });
-    assert.deepEqual((await readMeshCacheDir(dir)).index.views, {}, 'an absent directory is empty');
-
-    await mkdir(dir, { recursive: true });
-    await writeFile(join(dir, MESH_INDEX_FILE), '{ not json');
-    assert.deepEqual((await readMeshCacheDir(dir)).index.views, {}, 'corrupt JSON is not fatal');
-
-    await writeFile(join(dir, MESH_INDEX_FILE), JSON.stringify({ version: MESH_CACHE_VERSION + 1, views: { a: 1 } }));
-    assert.deepEqual((await readMeshCacheDir(dir)).index.views, {}, 'a stale version is not fatal');
-
-    await writeFile(join(dir, MESH_INDEX_FILE), JSON.stringify({ version: MESH_CACHE_VERSION, views: {} }));
-    assert.deepEqual((await readMeshCacheDir(dir)).index, { version: MESH_CACHE_VERSION, views: {} });
-    assert.ok((await readdir(dir)).includes(MESH_INDEX_FILE));
-    assert.equal(JSON.parse(await readFile(join(dir, MESH_INDEX_FILE), 'utf8')).version, MESH_CACHE_VERSION);
-  } finally {
-    await rm(dir, { recursive: true, force: true });
-  }
-});
-
 /** A two-chunk slab with four views: three camera-only, one region-limited. */
 function testBuilding(extraBlock: boolean): BuildingDefinition {
   const bounds: Box = { min: [0, 0, 0], max: [32, 8, 16] };
@@ -220,17 +222,13 @@ async function buildFixture(definition: BuildingDefinition, suffix: string) {
   };
   return runBuild(loaded, {
     artifactDir: scratch(`fixture-artifacts-${suffix}`),
-    cacheDir: scratch(`fixture-meshes-${suffix}`),
     check: false,
   });
 }
 
-const meshOnly = (result: { report: Record<string, unknown> }) => Number(result.report.meshOnlyMs);
-const cacheWritten = (result: { report: Record<string, unknown> }) => Number(result.report.cacheMs);
-
 test('views that differ only by camera mesh once and share their chunk files', async () => {
   const definition = testBuilding(false);
-  const cacheDir = scratch('fixture-meshes-dedup');
+  const meshDir = join(scratch('fixture-artifacts-dedup'), 'meshes');
   try {
     const result = await buildFixture(definition, 'dedup');
     const sources = result.views.map((view) => view.meshSource);
@@ -244,9 +242,9 @@ test('views that differ only by camera mesh once and share their chunk files', a
     assert.ok(fullA.chunkFiles.length && half.chunkFiles.length, 'both meshes wrote chunks');
 
     // Only two distinct meshes were written, and every published prefix exists.
-    const written = await readdir(cacheDir);
-    assert.equal(written.filter((file) => /^m[0-9a-f]{16}\..*\.bin$/.test(file)).length, fullA.chunkFiles.length + half.chunkFiles.length);
-    assert.ok(written.includes(MESH_INDEX_FILE));
+    const written = await readdir(meshDir);
+    assert.equal(written.filter((file) => /^view-\d+\..*\.bin$/.test(file)).length, fullA.chunkFiles.length + half.chunkFiles.length);
+    assert.ok(written.every((file) => file.endsWith(".bin")));
     for (const prefix of [...fullA.chunkFiles, ...half.chunkFiles])
       assert.ok(await readFile(`${prefix}.bin`).then(() => true, () => false), `${prefix}.bin must exist`);
 
@@ -256,90 +254,7 @@ test('views that differ only by camera mesh once and share their chunk files', a
     assert.notDeepEqual(scenes['full-a'].eye, scenes['full-b'].eye);
     assert.deepEqual(scenes['full-b'].chunkFiles, scenes['full-a'].chunkFiles);
   } finally {
-    for (const dir of [scratch('fixture-artifacts-dedup'), cacheDir]) await rm(dir, { recursive: true, force: true });
-  }
-});
-
-test('a second build reuses the on-disk cache and an edited model invalidates it', async () => {
-  const stable = testBuilding(false);
-  const suffix = 'reuse';
-  try {
-    const cold = await buildFixture(stable, suffix);
-    assert.equal(cold.report.lightSource, 'computed');
-    assert.ok(meshOnly(cold) > 0, 'the first build must mesh');
-    assert.ok(cacheWritten(cold) > 0, 'the first build must write the cache');
-    assert.deepEqual(cold.views.map((view) => view.meshSource), ['built', 'reused', 'reused', 'built']);
-
-    const warm = await buildFixture(stable, suffix);
-    assert.equal(warm.report.lightSource, 'unused');
-    assert.equal(meshOnly(warm), 0, 'a warm build remeshes nothing');
-    assert.equal(Number(warm.report.lightMs), 0, 'a warm build skips light computation');
-    assert.equal(cacheWritten(warm), 0, 'a warm build rewrites nothing');
-    assert.deepEqual(warm.views.map((view) => view.meshSource), ['cached', 'reused', 'reused', 'cached']);
-    assert.deepEqual(
-      warm.views.map((view) => [view.name, view.quads, view.chunkFiles]),
-      cold.views.map((view) => [view.name, view.quads, view.chunkFiles]),
-      'cache hits must reproduce the cold build exactly',
-    );
-
-    // Editing the model changes the fingerprint, so the cache cannot mask it.
-    const edited = await buildFixture(testBuilding(true), suffix);
-    assert.equal(edited.report.lightSource, 'restored');
-    assert.ok(meshOnly(edited) > 0, 'an edited model must be remeshed');
-    assert.deepEqual(edited.views.map((view) => view.meshSource), ['partial', 'reused', 'reused', 'partial']);
-    assert.notDeepEqual(
-      edited.views.map((view) => view.quads),
-      cold.views.map((view) => view.quads),
-      'the edited model produces different geometry',
-    );
-  } finally {
-    for (const dir of [scratch(`fixture-artifacts-${suffix}`), scratch(`fixture-meshes-${suffix}`)])
-      await rm(dir, { recursive: true, force: true });
-  }
-});
-
-test('a local edit preserves distant packed chunks and matches a cold rebuild', async () => {
-  const suffix = 'partial';
-  const definition = (edited: boolean) => defineBuilding({
-    id: 'mesh-cache-partial-fixture', name: 'Partial mesh fixture',
-    bounds: { min: [0, 0, 0], max: [80, 8, 16] },
-    build: () => {
-      const world = new Structure();
-      for (let x = 0; x < 80; x++) for (let z = 0; z < 16; z++) world.set(x, 0, z, stone);
-      if (edited) world.set(5, 1, 5, minecraftBlock('glowstone'));
-      return world;
-    },
-  });
-  try {
-    const first = await buildFixture(definition(false), suffix);
-    const edited = await buildFixture(definition(true), suffix);
-    const cold = await buildFixture(definition(true), 'partial-cold');
-    assert.equal(edited.views[0].meshSource, 'partial');
-    assert.equal(edited.views[0].chunkFiles.length, 5);
-    assert.equal(edited.views[0].chunkFiles[4], first.views[0].chunkFiles[4], 'distant chunk is reused');
-    assert.notEqual(edited.views[0].chunkFiles[0], first.views[0].chunkFiles[0], 'edited chunk is rebuilt');
-    assert.equal(edited.views[0].quads, cold.views[0].quads);
-    for (let i = 0; i < 5; i++)
-      assert.deepEqual(await readFile(`${edited.views[0].chunkFiles[i]}.bin`), await readFile(`${cold.views[0].chunkFiles[i]}.bin`));
-  } finally {
-    for (const name of ['partial', 'partial-cold'])
-      for (const dir of [scratch(`fixture-artifacts-${name}`), scratch(`fixture-meshes-${name}`)])
-        await rm(dir, { recursive: true, force: true });
-  }
-});
-
-test('a damaged light snapshot falls back to full lighting', async () => {
-  const suffix = 'damaged-light';
-  const cacheDir = scratch(`fixture-meshes-${suffix}`);
-  try {
-    await buildFixture(testBuilding(false), suffix);
-    await writeFile(join(cacheDir, LIGHT_CACHE_FILE), 'damaged');
-    const edited = await buildFixture(testBuilding(true), suffix);
-    assert.equal(edited.report.lightSource, 'computed');
-    assert.equal(edited.views[0].meshSource, 'partial');
-  } finally {
-    for (const dir of [scratch(`fixture-artifacts-${suffix}`), cacheDir])
-      await rm(dir, { recursive: true, force: true });
+    await rm(scratch('fixture-artifacts-dedup'), { recursive: true, force: true });
   }
 });
 

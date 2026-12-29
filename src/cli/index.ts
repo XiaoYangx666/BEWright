@@ -51,7 +51,7 @@ Usage: bewright <command> [options]
   list      list buildings found in every content root
   init      create a starter building in the current workspace
   check     generate and check one building (no meshing, no export, no world)
-  build     generate, mesh and check one building (--export for structure files)
+  build     generate and check one building (--mesh for preview meshes, --export for structure files)
   preview   render a headless PNG of a building or component
   connect   start local /mc/ bridge for a Bedrock addon (BEWRIGHT_TOKEN required)
   plan      generate locally and upload a BuildPlan/batches to the /mc/ bridge

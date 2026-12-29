@@ -4,7 +4,7 @@ import { assertBox, contains, type Box, type Structure, type Vec3 } from '../../
 import { preparePreview, sliceRegion, type PreviewOptions } from '../../preview/selection.js';
 import { meshDiagnostics, QuadWriter, type MeshData, type QuadMesh, type MeshDiagnostic } from '../../mesh/mesher.js';
 import { sceneMesher } from '../../mesh/scene.js';
-import { meshConfigFingerprint, meshFingerprint } from '../../mesh/cache.js';
+import { meshConfigFingerprint, meshFingerprint } from '../../mesh/artifacts.js';
 import { LightField } from '../../mesh/light.js';
 import { materialDefinition, PLACEHOLDER_COLOR, previewStyles } from '../../blocks/materials.js';
 import {
