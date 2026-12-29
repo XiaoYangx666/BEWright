@@ -56,8 +56,6 @@ export type WorldPlacement = {
   backup?: boolean;
   /** Where the pre-write copy goes; defaults to the world's parent directory. */
   backupDir?: string;
-  /** Retained for API compatibility; writes are always in-process now. */
-  binary?: string;
 };
 
 export type DirectWorldPlacement = Omit<WorldPlacement, 'structure'> & {

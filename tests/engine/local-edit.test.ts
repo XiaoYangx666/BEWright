@@ -7,7 +7,7 @@ import { join, resolve } from 'node:path';
 import test from 'node:test';
 import nbt from 'prismarine-nbt';
 import { minecraftBlock } from '../../src/blocks/registry.js';
-import { editCommand } from '../../src/cli/commands/edit.js';
+import { worldCommand } from '../../src/cli/commands/world.js';
 import { Structure } from '../../src/core/structure.js';
 import { createBedrockWorld } from '../../src/targets/bedrock/create.js';
 import {
@@ -384,7 +384,7 @@ test('edit command dry-run prints JSON and does not create output',  async (t) =
   const output = join(root, 'out');
   const log = t.mock.method(console, 'log', () => {});
   assert.equal(
-    await editCommand(['region', '--source', created.world, '--output', output, '--spec', specFile, '--json']),
+    await worldCommand(['edit', '--source', created.world, '--output', output, '--spec', specFile, '--json']),
     0,
   );
   const printed = JSON.parse(String(log.mock.calls.at(-1)?.arguments[0]));

@@ -1,5 +1,5 @@
-import { readFile } from 'node:fs/promises';
-import { basename, dirname, resolve } from 'node:path';
+import { lstat, mkdir, readFile, realpath, rm } from 'node:fs/promises';
+import { basename, dirname, join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import { assertBox, type Box, type Mirror, type Rotation, type Vec3 } from '@bewright/core';
 import { openMcstructure, parseMcstructureFormatVersion } from '@bewright/structure';
@@ -13,6 +13,9 @@ import {
   readLocalEditSpec,
   saveTemplate,
 } from '@bewright/world/bedrock';
+import { atomicWrite, within } from '../../project/paths.js';
+import { inspectWorldRegion } from '../../targets/bedrock/region.js';
+import { renderRegionViews } from '../../targets/bedrock/views.js';
 import { parseTriple } from '../args.js';
 import { EXIT, UsageError } from '../errors.js';
 
@@ -20,8 +23,9 @@ export const WORLD_HELP = `bewright world <subcommand> [options]
 
 Unified offline Bedrock world operations (source is always read-only; writes go to a new copy):
 
-  world inspect --source WORLD --min X,Y,Z --max X,Y,Z [--dimension 0|1|2] [--json]
-      Read a world box and print chunk coverage, block summary, and special/unsupported markers.
+  world inspect --source WORLD --min X,Y,Z --max X,Y,Z [--dimension 0|1|2] [--output DIR [--views [--cut-y Y --section-z Z]]] [--json]
+      Read a world box and print chunk coverage and special/unsupported markers.
+      With --output DIR, also writes report.json and top.svg (--views adds iso.png, cut.png, section.png).
 
   world extract --source WORLD --min X,Y,Z --max X,Y,Z --air include|skip --output FILE [--dimension 0|1|2] [--missing void|air|error] [--allow-lossy] [--format 1|2] [--json]
       Extract a world box into a .mcstructure template. --air is required.
@@ -70,6 +74,47 @@ function parseBox(minRaw: string | undefined, maxRaw: string | undefined): Box {
   return box;
 }
 
+function parseOptionalInteger(raw: string | undefined, label: string): number | undefined {
+  if (raw === undefined) return undefined;
+  if (!/^-?\d+$/.test(raw.trim())) throw new UsageError(`${label} must be an integer`);
+  const value = Number(raw);
+  if (!Number.isSafeInteger(value)) throw new UsageError(`${label} must be an integer`);
+  return value;
+}
+
+/**
+ * Resolve a possibly nonexistent output path through the nearest existing
+ * ancestor so symlinked parents cannot redirect writes into the source world.
+ */
+export async function resolvePathForGuard(target: string): Promise<string> {
+  const missing: string[] = [];
+  let current = resolve(target);
+  for (;;) {
+    let exists = true;
+    try {
+      await lstat(current);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+      exists = false;
+    }
+    if (exists) {
+      let real: string;
+      try {
+        real = await realpath(current);
+      } catch (error) {
+        throw new UsageError(
+          `Cannot resolve output path ${current}: ${error instanceof Error ? error.message : String(error)}`,
+        );
+      }
+      return resolve(real, ...missing);
+    }
+    const parent = dirname(current);
+    if (parent === current) throw new UsageError(`Cannot resolve output path: ${target}`);
+    missing.unshift(basename(current));
+    current = parent;
+  }
+}
+
 async function runInspect(argv: string[]) {
   const { values, positionals } = parseArgs({
     args: argv,
@@ -79,14 +124,72 @@ async function runInspect(argv: string[]) {
       min: { type: 'string' },
       max: { type: 'string' },
       dimension: { type: 'string' },
+      output: { type: 'string' },
+      views: { type: 'boolean' },
+      'cut-y': { type: 'string' },
+      'section-z': { type: 'string' },
       json: { type: 'boolean' },
     },
     strict: true,
   });
   if (positionals.length || !values.source) throw new UsageError(WORLD_HELP);
+  if (values.views && !values.output) throw new UsageError('--views requires --output DIR');
+  if ((values['cut-y'] !== undefined || values['section-z'] !== undefined) && !values.views)
+    throw new UsageError('--cut-y and --section-z require --views');
+  const cutY = parseOptionalInteger(values['cut-y'], '--cut-y');
+  const sectionZ = parseOptionalInteger(values['section-z'], '--section-z');
   const box = parseBox(values.min, values.max);
   const dimension = parseDimension(values.dimension);
-  const world = await openBedrock(resolve(values.source));
+  const source = resolve(values.source);
+
+  if (values.output) {
+    const output = resolve(values.output);
+    let realWorld: string;
+    try {
+      realWorld = await realpath(source);
+    } catch {
+      throw new UsageError(`World directory not found: ${source}`);
+    }
+    const realOutput = await resolvePathForGuard(output);
+    if (within(realWorld, realOutput))
+      throw new UsageError('Inspection output must be outside the read-only world directory');
+    const { report, svg, blocks } = await inspectWorldRegion(source, box, { dimension });
+    await mkdir(dirname(output), { recursive: true });
+    await mkdir(output);
+    const viewFiles = {
+      iso: join(output, 'iso.png'),
+      cut: join(output, 'cut.png'),
+      section: join(output, 'section.png'),
+    };
+    try {
+      await atomicWrite(join(output, 'report.json'), JSON.stringify(report, null, 2) + '\n');
+      await atomicWrite(join(output, 'top.svg'), svg);
+      if (values.views) {
+        const views = renderRegionViews(blocks, box, { cutY, sectionZ });
+        await atomicWrite(viewFiles.iso, views.iso);
+        await atomicWrite(viewFiles.cut, views.cut);
+        await atomicWrite(viewFiles.section, views.section);
+      }
+    } catch (error) {
+      await rm(output, { recursive: true, force: true });
+      throw error;
+    }
+    const files = {
+      report: join(output, 'report.json'),
+      preview: join(output, 'top.svg'),
+      ...(values.views ? { views: viewFiles } : {}),
+    };
+    if (values.json) console.log(JSON.stringify({ ...report, files }, null, 2));
+    else
+      console.log(
+        `Inspected ${box.min.join(',')}..${box.max.join(',')} (${report.blocks.cells} primary cells, ` +
+          `${report.markers.unsupported.length} unsupported markers) into ${output}` +
+          (values.views ? '; wrote iso/cut/section PNG views' : ''),
+      );
+    return EXIT.ok;
+  }
+
+  const world = await openBedrock(source);
   const area = await world.read({ dimension, box });
   const summary = {
     source: area.source.path,

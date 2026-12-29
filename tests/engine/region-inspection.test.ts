@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { lstat, mkdir, mkdtemp, readFile, rm, symlink } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import test from 'node:test';
-import { inspectCommand } from '../../src/cli/commands/inspect.js';
+import { worldCommand } from '../../src/cli/commands/world.js';
 import { block, Structure } from '../../src/core/structure.js';
 import { minecraftBlock } from '../../src/blocks/registry.js';
 import { createBedrockWorld } from '../../src/targets/bedrock/create.js';
@@ -71,26 +71,26 @@ test(
     const outputLink = join(root, 'output-link');
     await symlink(realWorld, outputLink, 'dir');
 
-    const base = ['region', '--min', '0,-64,0', '--max', '1,-63,1'];
+    const base = ['inspect', '--min', '0,-64,0', '--max', '1,-63,1'];
     const cases: { args: string[]; output: string; message: RegExp }[] = [
       {
-        args: [...base, '--world', worldLink, '--output', join(worldLink, 'direct', 'child')],
+        args: [...base, '--source', worldLink, '--output', join(worldLink, 'direct', 'child')],
         output: join(realWorld, 'direct'),
         message: /outside the read-only world directory/,
       },
       {
-        args: [...base, '--world', realWorld, '--output', join(outputParentLink, 'child', 'deeper')],
+        args: [...base, '--source', realWorld, '--output', join(outputParentLink, 'child', 'deeper')],
         output: join(insideWorld, 'child'),
         message: /outside the read-only world directory/,
       },
       {
-        args: [...base, '--world', realWorld, '--output', outputLink],
+        args: [...base, '--source', realWorld, '--output', outputLink],
         output: join(realWorld, 'direct'),
         message: /outside the read-only world directory|EEXIST/,
       },
     ];
     for (const item of cases) {
-      await assert.rejects(() => inspectCommand(item.args), item.message);
+      await assert.rejects(() => worldCommand(item.args), item.message);
       await assert.rejects(() => lstat(item.output), { code: 'ENOENT' });
     }
   },
@@ -127,9 +127,9 @@ test('inspect region writes a read-only report and SVG for an isolated world', a
 
   const output = join(root, 'inspect-output');
   t.mock.method(console, 'log', () => {});
-  const code = await inspectCommand([
-    'region',
-    '--world',
+  const code = await worldCommand([
+    'inspect',
+    '--source',
     created.world,
     '--min',
     '32,-55,32',
@@ -173,9 +173,9 @@ test('inspect region writes a read-only report and SVG for an isolated world', a
 
   await assert.rejects(
     () =>
-      inspectCommand([
-        'region',
-        '--world',
+      worldCommand([
+        'inspect',
+        '--source',
         created.world,
         '--min',
         '32,-55,32',
