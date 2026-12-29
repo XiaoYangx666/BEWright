@@ -3,7 +3,9 @@ import { readFile, readdir, rename, rm, stat } from 'node:fs/promises';
 import { resolve, sep } from 'node:path';
 import { launchHeadlessBrowser } from './browser.js';
 import { PROJECT_ROOT, atomicWrite, fileRecord } from '../../project/paths.js';
-import { meshChunkDecoderSource } from '../../mesh/cache.js';
+import { chunkOrigin, meshChunkDecoderSource, packMeshData, unpackMeshData } from '../../mesh/cache.js';
+import type { MeshData, QuadMesh } from '@bewright/preview';
+import type { RasterInput } from '@bewright/raster';
 import type { Box, Vec3 } from '../../core/structure.js';
 import type { DiagnosticMarker } from '../../preview/diagnostics.js';
 import type { TextureBatch } from '../../mesh/bedrock-textures.js';
@@ -30,17 +32,15 @@ export type RenderScene = Readonly<{
   textures?: readonly TextureBatch[];
 }>;
 
-type RenderOptions = Readonly<{
+export type RenderOptions = Readonly<{
   scenes: Readonly<Record<string, RenderScene>>;
   /** Output directory for PNGs; relative paths resolve against the project root. */
   outDir: string;
   /**
-   * Packed chunk buffers keyed by the `chunkFiles` prefix, served straight to
-   * the browser. A caller that already holds the meshes in memory passes them
-   * here instead of writing hundreds of megabytes to disk and reading them
-   * back; entries not found here fall back to the filesystem.
+   * Raw or packed chunks keyed by the `chunkFiles` prefix. CPU rendering
+   * consumes raw meshes directly; browser transport packs them on demand.
    */
-  chunks?: ReadonlyMap<string, Uint8Array>;
+  chunks?: ReadonlyMap<string, Uint8Array | MeshData | QuadMesh>;
   width?: number;
   height?: number;
   background?: string;
@@ -48,12 +48,159 @@ type RenderOptions = Readonly<{
   only?: readonly string[];
   /** Scene name -> requested view override. */
   viewOverrides?: Readonly<Record<string, string>>;
+  /** Static preview backend; auto uses CPU with browser fallback. */
+  renderer?: 'auto' | 'cpu' | 'browser';
+  /** CPU renderer supersampling factor (1 or 2). */
+  supersample?: 1 | 2;
   /** Optional manifest to refresh with rendered file records. */
   manifestPath?: string;
   browserChannel?: string;
 }>;
 
-type RenderResult = Readonly<{
+const CPU_RENDERER_LABEL = 'CPU software rasterizer (@bewright/raster)';
+const BROWSER_RENDERER_LABEL = 'Three.js WebGL2 + SwiftShader';
+
+function supportsCpuBackground(value: string) {
+  return /^#(?:[0-9a-f]{3}|[0-9a-f]{6})$/i.test(value.trim());
+}
+
+/** Reasons the CPU renderer cannot faithfully draw this scene; empty means eligible. */
+export function cpuFallbackReasons(
+  scene: Pick<RenderScene, 'title' | 'legend' | 'textures'>,
+  background: string,
+): string[] {
+  const reasons: string[] = [];
+  if (scene.textures?.length) reasons.push('textures are not supported by the CPU renderer');
+  const text = [scene.title, ...(scene.legend ?? []).map((entry) => entry.name)].filter(
+    (value): value is string => typeof value === 'string',
+  );
+  if (text.some((value) => /[^\x00-\x7f]/.test(value)))
+    reasons.push('non-ASCII visible text is not supported by the CPU renderer');
+  if (!supportsCpuBackground(background)) reasons.push(`unsupported background color "${background}"`);
+  return reasons;
+}
+
+function safeOutputPath(outDir: string, name: string, view: string) {
+  const screenshot = resolve(outDir, `${name}-${view}.png`);
+  if (!screenshot.startsWith(outDir + sep)) throw new Error(`Unsafe preview output path: ${name}-${view}.png`);
+  return screenshot;
+}
+
+async function updateManifest(options: RenderOptions, renderer: string) {
+  if (!options.manifestPath) return;
+  const manifestPath = resolve(PROJECT_ROOT, options.manifestPath);
+  const current = JSON.parse(await readFile(manifestPath, 'utf8'));
+  const dir = resolve(manifestPath, '..');
+  const files = [];
+  for (const name of await readdir(dir, { recursive: true })) {
+    const path = resolve(dir, name);
+    if (path !== manifestPath && (await stat(path).catch(() => undefined))?.isFile())
+      files.push(await fileRecord(path));
+  }
+  current.files = files;
+  current.validation = { ...current.validation, rendered: true, renderer };
+  await atomicWrite(manifestPath, JSON.stringify(current, null, 2));
+}
+
+function originFor(prefix: string) {
+  const match = /(?:^|[/.])(-?\d+,-?\d+,-?\d+)$/.exec(prefix);
+  if (!match) throw Error(`Cannot parse chunk origin: ${prefix}`);
+  return chunkOrigin(match[1]);
+}
+
+async function renderCpuScenes(options: RenderOptions, names: readonly string[]): Promise<RenderResult[]> {
+  const { rasterize } = await import('@bewright/raster');
+  const { encodePng } = await import('@bewright/preview/views');
+  const { width = 1280, height = 960, supersample, background } = options;
+  const outDir = resolve(PROJECT_ROOT, options.outDir);
+  const decoded = new Map<string, ReturnType<typeof unpackMeshData>>();
+  const results: RenderResult[] = [];
+  for (const name of names) {
+    const start = performance.now();
+    const scene = options.scenes[name];
+    const view = options.viewOverrides?.[name] ?? scene.view ?? 'iso';
+    const screenshot = safeOutputPath(outDir, name, view);
+    const meshes: RasterInput[] = [];
+    for (const prefix of scene.chunkFiles) {
+      const inline = options.chunks?.get(prefix);
+      if (inline && !(inline instanceof Uint8Array)) {
+        meshes.push(inline);
+        continue;
+      }
+      let mesh = decoded.get(prefix);
+      if (!mesh) {
+        const file = resolve(PROJECT_ROOT, `${prefix}.bin`);
+        if (!inline && !['cache', 'artifacts'].some((dir) => file.startsWith(resolve(PROJECT_ROOT, dir) + sep)))
+          throw Error(`Missing or invalid preview chunk: ${prefix}`);
+        mesh = unpackMeshData(inline ?? (await readFile(file)), originFor(prefix));
+        decoded.set(prefix, mesh);
+      }
+      meshes.push(mesh);
+    }
+    const { rgb, drawCalls, triangles } = rasterize(meshes, {
+      ...scene,
+      view,
+      width,
+      height,
+      supersample,
+      background: background?.trim(),
+    });
+    if (scene.chunkFiles.length && !drawCalls) throw Error(`Scene ${name} loaded no geometry`);
+    const fetchUploadRenderMs = performance.now() - start;
+    await atomicWrite(screenshot, encodePng(width, height, rgb));
+    results.push({
+      name,
+      view,
+      screenshot,
+      drawCalls,
+      triangles,
+      device: CPU_RENDERER_LABEL,
+      fetchUploadRenderMs,
+      includingScreenshotMs: performance.now() - start,
+    });
+  }
+  return results;
+}
+
+export async function renderScenes(options: RenderOptions): Promise<RenderResult[]> {
+  const renderer = options.renderer ?? 'auto';
+  if (!['auto', 'cpu', 'browser'].includes(renderer)) throw new Error(`Unknown renderer: ${renderer}`);
+  const supersample = options.supersample ?? 1;
+  if (supersample !== 1 && supersample !== 2) throw new Error('supersample must be 1 or 2');
+  const background = options.background ?? '#eaf0f4';
+  const names = options.only ?? Object.keys(options.scenes);
+  const cpu: string[] = [],
+    browser: string[] = [];
+  for (const name of names) {
+    const scene = options.scenes[name];
+    if (!scene) throw Error(`Unknown scene: ${name}`);
+    if (renderer === 'browser') {
+      browser.push(name);
+      continue;
+    }
+    const reasons = cpuFallbackReasons(scene, background);
+    if (!reasons.length) {
+      cpu.push(name);
+      continue;
+    }
+    const message = `Scene ${name} cannot use the CPU renderer: ${reasons.join('; ')}`;
+    if (renderer === 'cpu') throw Error(`${message}; use --renderer browser`);
+    console.error(`warning: ${message}; falling back to browser`);
+    browser.push(name);
+  }
+  if (browser.length && supersample !== 1) throw Error('--ssaa 2 requires CPU-compatible scenes');
+  // Only known feature gaps trigger a fallback. Never mask I/O or raster errors.
+  const rendered = [
+    ...(cpu.length ? await renderCpuScenes(options, cpu) : []),
+    ...(browser.length ? await renderBrowserScenes(options, browser) : []),
+  ];
+  const byName = new Map(rendered.map((result) => [result.name, result]));
+  const labels = [cpu.length && CPU_RENDERER_LABEL, browser.length && BROWSER_RENDERER_LABEL];
+  await updateManifest(options, labels.filter(Boolean).join(' + '));
+  return names.map((name) => byName.get(name)!);
+}
+
+export type RenderResult = Readonly<{
   name: string;
   view: string;
   screenshot: string;
@@ -99,7 +246,7 @@ function packTexturedMesh(batches: readonly TextureBatch[]) {
  * Headless Three.js renderer for generated mesh buffers. Starts a throwaway
  * localhost server so the browser can fetch chunk buffers, then closes both.
  */
-export async function renderScenes(options: RenderOptions): Promise<RenderResult[]> {
+async function renderBrowserScenes(options: RenderOptions, names: readonly string[]): Promise<RenderResult[]> {
   const width = options.width ?? 1280;
   const height = options.height ?? 960;
   const background = options.background ?? '#eaf0f4';
@@ -140,10 +287,12 @@ export async function renderScenes(options: RenderOptions): Promise<RenderResult
       // process, so they bypass the path allowlist rather than being resolved.
       // Keys are `chunkFiles` prefixes, i.e. the request path without the
       // `.bin` suffix the loader appends.
-      const inline = options.chunks?.get(decodeURIComponent(pathname.slice(1)).replace(/\.bin$/, ''));
+      const prefix = decodeURIComponent(pathname.slice(1)).replace(/\.bin$/, '');
+      const inline = options.chunks?.get(prefix);
       if (inline) {
+        if ('faces' in inline) throw Error('Compact faces require the CPU renderer');
         res.setHeader('Content-Type', 'application/octet-stream');
-        res.end(inline);
+        res.end(inline instanceof Uint8Array ? inline : packMeshData(inline, originFor(prefix)));
         return;
       }
       const file = resolve(root, '.' + pathname);
@@ -184,8 +333,8 @@ export async function renderScenes(options: RenderOptions): Promise<RenderResult
       });
 
     const results: RenderResult[] = [];
-    const names = options.only ?? Object.keys(options.scenes);
     for (const name of names) {
+      const start = performance.now();
       const source = options.scenes[name];
       if (!source) throw new Error(`Unknown scene: ${name}`);
       const { textures, ...metadata } = source;
@@ -202,7 +351,7 @@ export async function renderScenes(options: RenderOptions): Promise<RenderResult
       // writer and this loader disagree; a silent blank PNG is not acceptable.
       if ((scene.chunkFiles.length || scene.textures?.length) && !metrics.drawCalls)
         throw new Error(`Scene ${name} loaded no geometry from ${scene.chunkFiles.length} chunk file(s)`);
-      const screenshot = resolve(outDir, `${name}-${view}.png`);
+      const screenshot = safeOutputPath(outDir, name, view);
       const temporary = `${screenshot}.tmp-${process.pid}.png`;
       try {
         await page.screenshot({ path: temporary });
@@ -212,24 +361,9 @@ export async function renderScenes(options: RenderOptions): Promise<RenderResult
         await rm(temporary, { force: true }).catch(() => undefined);
         throw error;
       }
-      results.push({ ...metrics, screenshot, includingScreenshotMs: 0 });
+      results.push({ ...metrics, screenshot, includingScreenshotMs: performance.now() - start });
     }
     if (errors.length) throw new Error(errors.join('\n'));
-
-    if (options.manifestPath) {
-      const manifestPath = resolve(PROJECT_ROOT, options.manifestPath);
-      const current = JSON.parse(await readFile(manifestPath, 'utf8'));
-      const dir = resolve(manifestPath, '..');
-      const files = [];
-      for (const name of await readdir(dir, { recursive: true })) {
-        const path = resolve(dir, name);
-        if (path !== manifestPath && (await stat(path).catch(() => undefined))?.isFile())
-          files.push(await fileRecord(path));
-      }
-      current.files = files;
-      current.validation = { ...current.validation, rendered: true, renderer: 'Three.js WebGL2 + SwiftShader' };
-      await atomicWrite(manifestPath, JSON.stringify(current, null, 2));
-    }
     return results;
   } finally {
     await browser?.close();

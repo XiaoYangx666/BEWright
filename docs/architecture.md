@@ -3,7 +3,7 @@
 ## 分层
 
 ```
-packages/                     工作区包（core / blocks / authoring / structure / preview / leveldb / world）
+packages/                     工作区包（core / blocks / authoring / structure / preview / raster / leveldb / world）
 ├── core/src/                 体素 IR 与布局合成
 │   ├── structure.ts          16³ Chunk、Uint16 索引、全局 Palette、fill/set/get/paste/inspect
 │   ├── components.ts         有序图层与 replace() 局部替换
@@ -36,6 +36,7 @@ packages/                     工作区包（core / blocks / authoring / structu
 ├── structure/src/            .mcstructure 检查、原样复制与普通模型编解码
 │   └── nbt.ts                独立的 big-endian 与 Bedrock little-endian NBT 读写适配（供世界格式复用）
 ├── preview/src/              相机、选区、网格、光照、区块封包、SVG 和三视图 PNG
+├── raster/src/               静态 RGB 帧：相机投影、光栅化、深度与透明混合、标注
 ├── leveldb/src/              纯 TypeScript LevelDB 快照、WAL/清单/SSTable 读取与受检离线写入（无工作区依赖）
 └── world/src/                世界格式适配
     ├── bedrock/              Bedrock 存档读写、子区块/高度图、区域检查、局部编辑与新世界创建
@@ -93,13 +94,13 @@ src/                          工具本体与兼容入口（可独立发布）
 └── cli/                      命令行
     ├── index.ts              分发与帮助
     ├── args.ts               共享参数解析
-    ├── render/render.ts      Playwright + Three.js 渲染器
+    ├── render/render.ts      静态渲染调度、CPU PNG 与 Playwright + Three.js
     ├── render/prepare.ts     模型选区、场景缓冲与实时快照准备；worker 直接接收解析后的请求
     ├── fixtures/             引擎自带样例（方块画廊）
     └── commands/             init/list/check/build/preview/export/import/deployment(target, deploy, diff)/pack/blocks/registry/clean
 ```
 
-现有七个库及旧 `bewright/*` 公共入口继续可用。独立安装 `@bewright/preview` 可计算相机、构建和压缩网格、生成 SVG 及三视图 PNG，只依赖 core 和 blocks。`@bewright/authoring` 保留 `defineBuilding`、`createScene`、施工、地形与检查，不查目录、不写产物；`@bewright/world/java` 只写新 Java 世界，`@bewright/world/bedrock` 用 `@bewright/leveldb` 完成 Bedrock 存档读写，均不调用 sidecar。磁盘缓存、Three.js 页面和 Playwright 截图编排仍由 CLI 管理。详见 [Bedrock 存档层](bedrock-save-layer.md)。
+八个工作区包各自提供公共入口，旧 `bewright/*` 入口继续可用。独立安装 `@bewright/preview` 可计算相机、构建和压缩网格、生成 SVG 及三视图 PNG，只依赖 core 和 blocks。`@bewright/authoring` 保留 `defineBuilding`、`createScene`、施工、地形与检查，不查目录、不写产物；`@bewright/world/java` 只写新 Java 世界，`@bewright/world/bedrock` 用 `@bewright/leveldb` 完成 Bedrock 存档读写，均不调用 sidecar。磁盘缓存、Three.js 页面和 Playwright 截图编排仍由 CLI 管理。详见 [Bedrock 存档层](bedrock-save-layer.md)。
 
 ## 数据流
 
@@ -107,7 +108,7 @@ src/                          工具本体与兼容入口（可独立发布）
 building.ts (defineBuilding)
       │  build(args) → Structure | Components
       ▼
-   Structure ──► sceneMesher ──► build 的磁盘缓存 / preview 的内存缓冲 ──► Three.js
+   Structure ──► sceneMesher ──► build 的磁盘缓存 / preview 的内存网格 ──► raster 或 Three.js
       │
       ├──► exportMcstructure（仅 --export）──► .mcstructure / tile-*.mcstructure + assembly.json
       ├──► @bewright/world/bedrock（writeStructureToWorld / placeStructureInWorld）──► Bedrock 世界
@@ -117,9 +118,24 @@ building.ts (defineBuilding)
    report.json / manifest.json / scenes.json
 ```
 
-静态与服务端截图由 Playwright 将 Three.js 画面保存为 PNG；交互预览直接使用浏览器。上述分支按命令选择，单次 `build` 不自动执行世界写入或截图。
+静态预览默认将无纹理的轴对齐四边形直接交给 `@bewright/raster`。每个面用 13 个 Float32 记录两对角点、带方向的轴、线性 RGB、方块光、天空光和不透明度。只在绘制时计算四个角并拆成两个三角形，避免为每个面常驻六个顶点的重复属性。浏览器路径沿用原始网格并在请求时封包。交互预览使用 Three.js；常驻服务截图仍用 Playwright。单次 `build` 不自动执行世界写入或截图。
+
+```ts
+import { rasterize } from '@bewright/raster';
+import { encodePng, mesh } from '@bewright/preview';
+
+// world: Structure，bounds: Box。复用已有网格时直接传入 MeshData 数组。
+const frame = rasterize([mesh(world, bounds)], {
+  bounds, width: 1280, height: 960, view: 'iso', fit: 'geometry', supersample: 2,
+});
+const png = encodePng(1280, 960, frame.rgb);
+```
+
+`rasterize` 接受 `MeshData`、`unpackMeshData` 返回的数组通道或 `QuadWriter.finishMesh()` 生成的 `QuadMesh`，输出从上至下排列的 sRGB 字节。提供 `eye` 和 `target` 时使用垂直视场角 65° 的透视相机，先裁剪近远平面，再按倒数深度插值。正交相机支持按几何或边界取景。半透明三角形在所有区块间按平均深度从远到近混合，相交面可能出现次序误差。文字使用内置 ASCII 点阵字形；需要系统字体或纹理时使用[浏览器后端](cli.md#bewright-preview-building)。
 
 `content/model.ts` 负责共享模型阶段：`buildModel` 生成并取出 Structure/Components；`prepareModel` 显式选择 Bedrock 墙状态推导或保留源状态（Java 编码器独立推导目标连接）。它不执行建筑检查、渲染、导出或 I/O。`modelSession` 只在一次命令、固定参数内复用生成函数；预览准备结果按源模型和选区复用，不修改源模型，也不跨热更新缓存建筑函数。
+
+模型基准：从仓库根执行 `bun --conditions=bewright-src tools/bench-model.ts examples/demo-arch`，最后一个参数可替换为可信建筑目录。每次单独启动进程，使用默认建筑参数，记录构筑、统计、预览准备的耗时和截至各阶段的进程 RSS 高水位（MiB），以及调色板和区块内容的 SHA-256。高水位包含运行时，不能当作阶段净分配量。基准不生成网格、不写世界。`Components` 追加时直接覆盖，替换时遍历旧层及新层独有的非 VOID 格，避免维护逐格坐标表。装配仍会保留完整模型；`import --layout` 的合成结果也仍是完整 `Structure`。
 
 `content/pipeline.ts` 负责建筑构建与 Bedrock 结构导出。两者各生成一次，经统一模型检查后才发布结构文件；纯结构导出不准备预览视图。预览、导入与 Java 导出分别组合模型阶段，保持各自的检查默认值：普通预览、导入和 Java 导出仍不执行建筑 `check()`。
 

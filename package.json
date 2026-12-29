@@ -89,6 +89,7 @@
     "@bewright/core": "file:./packages/core",
     "@bewright/leveldb": "file:./packages/leveldb",
     "@bewright/preview": "file:./packages/preview",
+    "@bewright/raster": "file:./packages/raster",
     "@bewright/structure": "file:./packages/structure",
     "@bewright/world": "file:./packages/world",
     "es-module-lexer": "3.0.5",

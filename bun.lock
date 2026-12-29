@@ -10,6 +10,7 @@
         "@bewright/core": "file:./packages/core",
         "@bewright/leveldb": "file:./packages/leveldb",
         "@bewright/preview": "file:./packages/preview",
+        "@bewright/raster": "file:./packages/raster",
         "@bewright/structure": "file:./packages/structure",
         "@bewright/world": "file:./packages/world",
         "es-module-lexer": "3.0.5",
@@ -61,6 +62,14 @@
         "@bewright/core": "workspace:*",
       },
     },
+    "packages/raster": {
+      "name": "@bewright/raster",
+      "version": "0.0.1",
+      "dependencies": {
+        "@bewright/core": "workspace:*",
+        "@bewright/preview": "workspace:*",
+      },
+    },
     "packages/structure": {
       "name": "@bewright/structure",
       "version": "0.0.1",
@@ -91,6 +100,8 @@
     "@bewright/leveldb": ["@bewright/leveldb@workspace:packages/leveldb"],
 
     "@bewright/preview": ["@bewright/preview@workspace:packages/preview"],
+
+    "@bewright/raster": ["@bewright/raster@workspace:packages/raster"],
 
     "@bewright/structure": ["@bewright/structure@workspace:packages/structure"],
 

@@ -14,6 +14,7 @@ cd BEWright
 bun install
 bun run build
 bun dist/cli/index.js build demo-arch
+bun dist/cli/index.js preview demo-arch --renderer cpu --ssaa 2
 bun dist/cli/index.js preview demo-arch --watch
 ```
 
@@ -54,7 +55,7 @@ bun dist/cli/index.js import --layout tour.json --world worlds/bedrock/tour --on
 
 - **生成**：`Structure` / `Components` 体素模型、通用屋顶、树木、地形、水系、道路与施工计划。
 - **创作**：`createScene` 共享地表、保护区与自动构件检查；常量材料直接传值，形状可通过回调替换。入门见 [开始创作](docs/authoring-guide.md)。
-- **预览**：Three.js 交互预览与 Playwright 截图，支持组件选择、剖切、声明机位和可选简化光照。
+- **预览**：静态 PNG 优先用纯 TypeScript 的 `@bewright/raster`，支持正交、透视、光照和 2× 超采样。资源包纹理、非 ASCII 标注等场景自动回退到 Playwright；交互预览使用 Three.js。详见[渲染选项](docs/cli.md#bewright-preview-building)。
 - **导出**：Bedrock `.mcstructure` 及分片装配记录；Java Anvil 新世界。
 - **写入**：从建筑模型或多建筑清单生成世界，支持追加已有 Bedrock 存档及按实例重导。
 - **检查**：标准模型诊断、建筑自有 `check()`，以及注册表、预览、碰撞和目标状态转换的分项查询。
@@ -81,6 +82,6 @@ docs/         使用和开发文档
 
 ## 验证边界
 
-`bun run check` 执行类型检查（`bun check --no-script`）与引擎测试（`bun test --conditions=bewright-src tests/engine`）。模型检查、外观预览、世界写入和游戏验收分别记录。无头静态截图使用 SwiftShader，交互预览使用浏览器可用的 WebGL 后端。
+`bun run check` 执行类型检查（`bun check --no-script`）与引擎测试（`bun test --conditions=bewright-src tests/engine`）。模型检查、外观预览、世界写入和游戏验收分别记录。浏览器无头截图使用 SwiftShader，交互预览使用浏览器可用的 WebGL 后端。
 
 预览不模拟完整游戏物理、流体更新或 Minecraft 材质包。缺少当前世界的实机证据时，状态保持“游戏内未验证”。

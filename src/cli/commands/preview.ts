@@ -20,6 +20,7 @@ import {
 import { buildingArgs, CONTENT_OPTION, PARAM_OPTION, contentOptions, csv } from '../args.js';
 import type { PreviewOptions } from '../../preview/selection.js';
 import type { PreviewSnapshot } from '../../preview/incremental.js';
+import type { MeshData, QuadMesh } from '@bewright/preview';
 import { generateModel, runModelCheck } from '../../content/check.js';
 import type { Diagnostic } from '../../authoring/diagnostic-core.js';
 
@@ -44,7 +45,10 @@ the building's output/previews/ directory.
   --name <slug>           artifact name (default: preview)
   --param k=v             building parameter override
   --width/--height N      viewport size (default 1280x960)
-  --no-render             mesh only, skip the browser
+  --no-render             mesh only, skip drawing
+  --renderer auto|cpu|browser  static preview renderer (default: auto)
+  --ssaa 1|2              CPU supersampling factor (default: 1)
+  --no-title              omit the title (useful for non-ASCII names on CPU)
   --no-legend             omit the bottom material legend from PNGs
   --out DIR               override the preview directory
   --report                save preview diagnostics and render metrics
@@ -100,8 +104,11 @@ export async function previewCommand(argv: string[], capture?: (snapshot: Previe
       width: { type: 'string' },
       height: { type: 'string' },
       background: { type: 'string' },
+      renderer: { type: 'string' },
+      ssaa: { type: 'string' },
       'no-render': { type: 'boolean' },
       'no-legend': { type: 'boolean' },
+      'no-title': { type: 'boolean' },
       check: { type: 'boolean' },
       light: { type: 'boolean' },
       agent: { type: 'boolean' },
@@ -140,6 +147,12 @@ export async function previewCommand(argv: string[], capture?: (snapshot: Previe
   const height = values.height === undefined ? 960 : Number(values.height);
   if (!Number.isSafeInteger(width) || !Number.isSafeInteger(height) || width < 16 || height < 16)
     throw new Error('--width/--height must be integers >= 16');
+  const rendererName = values.renderer ?? 'auto';
+  if (!['auto', 'cpu', 'browser'].includes(rendererName))
+    throw new Error('--renderer must be one of auto, cpu, browser');
+  const ssaaValue = values.ssaa ?? '1';
+  if (!['1', '2'].includes(ssaaValue)) throw new Error('--ssaa must be 1 or 2');
+  const supersample = Number(ssaaValue) as 1 | 2;
 
   const options: PreviewOptions = {
     focus: values.focus,
@@ -149,8 +162,10 @@ export async function previewCommand(argv: string[], capture?: (snapshot: Previe
     slice: parseSlice(values.cut, values.slice),
   };
   const cli: PreviewRenderOptions = {
+    renderer: rendererName as 'auto' | 'cpu' | 'browser',
     styleName,
     noRender: Boolean(values['no-render']),
+    noTitle: Boolean(values['no-title']),
     noLegend: Boolean(values['no-legend']),
     width,
     height,
@@ -161,13 +176,16 @@ export async function previewCommand(argv: string[], capture?: (snapshot: Previe
     curve,
     day,
     findings: [] as readonly Diagnostic[],
-    textures: values['vanilla-data'] || values['resource-pack']?.length
-      ? { vanillaData: values['vanilla-data'], resourcePacks: values['resource-pack'] }
-      : undefined,
+    textures:
+      values['vanilla-data'] || values['resource-pack']?.length
+        ? { vanillaData: values['vanilla-data'], resourcePacks: values['resource-pack'] }
+        : undefined,
   };
 
   // --agent implies the persistent server: it is the watch flow, stripped for scripts.
   const watch = values.watch || values.agent;
+  if (watch && (values.renderer !== undefined || values.ssaa !== undefined))
+    throw new Error('--renderer and --ssaa require a static preview');
   if (watch && cli.textures) throw new Error('--vanilla-data and --resource-pack require a static preview');
   if (watch && values.check)
     throw new Error('--check currently supports static preview; use bewright check for live-model diagnostics');
@@ -263,13 +281,11 @@ export async function previewCommand(argv: string[], capture?: (snapshot: Previe
   for (const job of jobs) prepared.push(await preparePreviewJob(loaded, args, job, options, cli, shared, capture));
   if (capture) return;
 
-  // One browser pass for every prepared view: launching a renderer per view was
-  // most of an --all-views run. Views that share geometry also share buffers, so
-  // the page decodes each chunk once and reuses it across scenes.
+  // Cameras that share geometry also share the same mesh buffers.
   const drawable = prepared.filter((job) => job.scene);
   if (drawable.length) {
     await mkdir(previewDir, { recursive: true });
-    const chunks = new Map<string, Uint8Array>();
+    const chunks = new Map<string, MeshData | QuadMesh>();
     for (const job of drawable) for (const [key, value] of job.chunks) chunks.set(key, value);
     const results = await renderScenes({
       scenes: Object.fromEntries(drawable.map((job) => [job.run.name, job.scene!])),
@@ -278,6 +294,8 @@ export async function previewCommand(argv: string[], capture?: (snapshot: Previe
       width: cli.width,
       height: cli.height,
       background: cli.background,
+      renderer: cli.renderer,
+      supersample,
       viewOverrides: Object.fromEntries(drawable.map((job) => [job.run.name, job.run.camera])),
     });
     const byName = new Map(results.map((result) => [result.name, result]));

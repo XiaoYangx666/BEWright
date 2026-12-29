@@ -1,0 +1,19 @@
+{
+  "name": "@bewright/raster",
+  "version": "0.0.1",
+  "description": "Software rasterization of BEWright voxel meshes",
+  "type": "module",
+  "files": ["dist/"],
+  "exports": {
+    ".": {
+      "bewright-src": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "dependencies": {
+    "@bewright/core": "workspace:*",
+    "@bewright/preview": "workspace:*"
+  },
+  "engines": { "node": ">=23.6" }
+}

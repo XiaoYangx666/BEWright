@@ -24,6 +24,11 @@ export type MeshData = {
   chunks: number;
 };
 
+/** CPU-only, axis-aligned faces. Each record is two opposite corners, signed
+ * (axis + 1), linear RGB, block light, sky light and opacity. No GPU expansion. */
+export type QuadMesh = { faces: Float32Array };
+export const QUAD_STRIDE = 13;
+
 /** Triangle order per face direction, as indices into the (a, b) unit square. */
 const TRIANGLE_POSITIVE: readonly number[] = [0, 1, 2, 0, 2, 3];
 const TRIANGLE_NEGATIVE: readonly number[] = [0, 2, 1, 0, 3, 2];
@@ -94,7 +99,9 @@ export function mesh(
   overrides: Readonly<Record<string, string>> = {},
   light?: LightSampler | null,
   textured?: TexturedMesh,
+  compact?: QuadWriter,
 ): MeshData {
+  if (compact && textured) throw Error('Compact faces do not carry texture coordinates');
   const { cube, opacity: opacityCache, emission: emissionCache, color: colorCache, geometryKind, staticGeometry } =
     paletteMeshProfile(world, overrides);
   const diagnostics = new Map<string, MeshDiagnostic>();
@@ -181,6 +188,16 @@ export function mesh(
         sky ??= light.skyAt(qx, qy, qz) / 15;
       }
     }
+    quads++;
+    if (transparent) translucentQuads++;
+    if (compact) {
+      compact.triple(ox, oy, oz);
+      compact.triple(ox + dux + dvx, oy + duy + dvy, oz + duz + dvz);
+      compact.value(sign * (axis + 1));
+      compact.triple(color[0] * shade, color[1] * shade, color[2] * shade);
+      compact.triple(level, sky, opacity);
+      return;
+    }
     const order = sign > 0 ? TRIANGLE_POSITIVE : TRIANGLE_NEGATIVE;
     const material = diagnostic ? undefined : textured?.catalog.face(world.palette[id]!, axis, sign, opacity);
     for (let t = 0; t < 6; t++) {
@@ -199,12 +216,13 @@ export function mesh(
       skyWriter.value(sky);
       if (transparent) translucentAlpha.value(opacity);
     }
-    quads++;
-    if (transparent) translucentQuads++;
   }
   const target = chunkKey === undefined ? undefined : world.chunks.get(chunkKey);
   const chunks: Iterable<readonly [string, { origin: Vec3; cells: Uint16Array }]> =
     chunkKey === undefined ? world.chunks : target ? [[chunkKey, target]] : [];
+  // The greedy pass clears all exposed rectangles before the next plane.
+  const mask = new Uint16Array(CHUNK * CHUNK),
+    levelMask = new Uint8Array(CHUNK * CHUNK);
   for (const [key, { origin }] of chunks) {
     if (region && origin.some((v, i) => v >= region.max[i] || v + CHUNK <= region.min[i])) continue;
     // An all-air chunk has nothing to merge; skip its 6 x 16 layer scans.
@@ -237,8 +255,6 @@ export function mesh(
           const x0 = origin[0] + dx * layer,
             y0 = origin[1] + dy * layer,
             z0 = origin[2] + dz * layer;
-          const mask = new Uint16Array(CHUNK * CHUNK),
-            levelMask = new Uint8Array(CHUNK * CHUNK);
           let exposed = 0;
           for (let b = 0; b < CHUNK; b++) {
             const bx = x0 + vx * b,
@@ -423,8 +439,9 @@ export function mesh(
 }
 
 /** Bounded geometric growth replaces boxed number[] staging. Exact output owns its buffer. */
+const emptyFloats = new Float32Array(0);
 class FloatWriter {
-  private data = new Float32Array(4096);
+  private data = emptyFloats;
   private length = 0;
   triple(x: number, y: number, z: number) {
     this.ensure(3);
@@ -438,12 +455,18 @@ class FloatWriter {
   }
   private ensure(count: number) {
     if (this.length + count <= this.data.length) return;
-    const next = new Float32Array(Math.max(this.data.length * 2, this.length + count));
+    const next = new Float32Array(Math.max(256, this.data.length * 2, this.length + count));
     next.set(this.data);
     this.data = next;
   }
   finish() {
-    return this.data.slice(0, this.length);
+    return this.data.length === this.length ? this.data : this.data.slice(0, this.length);
+  }
+}
+/** Pass to mesh() instead of requesting expanded attribute buffers. */
+export class QuadWriter extends FloatWriter {
+  finishMesh(): QuadMesh {
+    return { faces: this.finish() };
   }
 }
 /** Independent caches do not consume a shared dirty set. Region is copied and fixed. */

@@ -2,9 +2,9 @@ import { join } from 'node:path';
 import { Components } from '../../core/components.js';
 import { assertBox, contains, type Box, type Structure, type Vec3 } from '../../core/structure.js';
 import { preparePreview, sliceRegion, type PreviewOptions } from '../../preview/selection.js';
-import { meshDiagnostics, type MeshDiagnostic } from '../../mesh/mesher.js';
+import { meshDiagnostics, QuadWriter, type MeshData, type QuadMesh, type MeshDiagnostic } from '../../mesh/mesher.js';
 import { sceneMesher } from '../../mesh/scene.js';
-import { chunkOrigin, meshFingerprint, packMeshData } from '../../mesh/cache.js';
+import { meshFingerprint } from '../../mesh/cache.js';
 import { LightField } from '../../mesh/light.js';
 import { materialDefinition, PLACEHOLDER_COLOR, previewStyles } from '../../blocks/materials.js';
 import {
@@ -25,7 +25,7 @@ import {
 } from '../../content/definition.js';
 import { findBuilding, type ContentOptions } from '../../content/discover.js';
 import { loadBuilding, type LoadedBuilding } from '../../content/load.js';
-import type { RenderScene } from './render.js';
+import { cpuFallbackReasons, type RenderScene, type RenderOptions } from './render.js';
 import type { PreviewSnapshot } from '../../preview/incremental.js';
 import { buildingBlockSupport } from '../../content/block-support.js';
 import type { Diagnostic } from '../../authoring/diagnostic-core.js';
@@ -34,9 +34,11 @@ import { diagnosticMarkers } from '../../preview/diagnostics.js';
 const VIEWS = ['iso', 'top', 'front', 'side'] as const;
 
 export type PreviewRenderOptions = {
+  renderer?: RenderOptions['renderer'];
   styleName: string;
   noRender: boolean;
   noLegend?: boolean;
+  noTitle?: boolean;
   width: number;
   height: number;
   background?: string;
@@ -94,7 +96,7 @@ type SharedPreview = {
 
 type PreparedMesh = {
   chunkFiles: string[];
-  chunks: Map<string, Uint8Array>;
+  chunks: Map<string, MeshData | QuadMesh>;
   quads: number;
   diagnostics: MeshDiagnostic[];
   textures?: TextureBatch[];
@@ -106,7 +108,7 @@ export type PreparedJob = {
   run: PreviewRun;
   /** Null under --no-render, where nothing is drawn. */
   scene: RenderScene | null;
-  chunks: Map<string, Uint8Array>;
+  chunks: Map<string, MeshData | QuadMesh>;
 };
 
 export const createSharedPreview = (loaded: LoadedBuilding, args: BuildingArgs): SharedPreview => ({
@@ -197,36 +199,48 @@ export async function preparePreviewJob(
   // changes and the mesher clips to the region, so a mesh depends only on the
   // content inside its region. Keying on that content makes the camera-only
   // views of one model share a single mesh — and one set of buffers.
-  const fingerprint = meshFingerprint(world, region, style, light !== null);
+  const title = cli.noTitle ? undefined : (job.title ?? `${loaded.definition.name} / ${job.artifactName}`);
+  const legend = cli.noLegend
+    ? undefined
+    : Object.keys(summary.materials).map((material) => {
+        const short = material.replace('minecraft:', '');
+        return { name: short, color: style[short] ?? materialDefinition(short)?.color ?? PLACEHOLDER_COLOR };
+      });
+  const compact =
+    !cli.textures &&
+    cli.renderer !== 'browser' &&
+    !cli.noRender &&
+    !cpuFallbackReasons({ title, legend }, cli.background ?? '#eaf0f4').length;
+  const fingerprint = (compact ? 'quad-' : '') + meshFingerprint(world, region, style, light !== null);
   let meshed = shared.meshes.get(fingerprint);
   if (!meshed) {
     if (cli.textures) shared.textures ??= new BedrockTextures(cli.textures);
     const textured = shared.textures ? new TexturedMesh(shared.textures) : undefined;
-    const meshes = new Map(
-      [...sceneMesher(world, region, style, light, textured).chunks()].filter(
-        (entry): entry is readonly [string, NonNullable<(typeof entry)[1]>] => entry[1] !== null,
-      ),
-    );
-    // A one-shot preview renders in this same process, so the packed chunks go
-    // straight to the browser. Nothing else can consume them, so writing them to
-    // cache/meshes/previews/ was a disk round trip that only cost time and space.
+    const mesher = sceneMesher(world, region, style, light, textured);
+    const findings: { diagnostics: MeshDiagnostic[] }[] = [];
     const chunkFiles: string[] = [];
-    const chunks = new Map<string, Uint8Array>();
-    let quads = 0;
-    for (const [key, data] of meshes) {
+    const chunks = new Map<string, MeshData | QuadMesh>();
+    let quads = 0,
+      chunkCount = 0;
+    for (const key of world.chunks.keys()) {
+      const writer = compact ? new QuadWriter() : undefined;
+      const data = writer ? mesher.compactChunk(key, writer) : mesher.chunk(key);
+      if (!data) continue;
+      chunkCount++;
+      if (data.diagnostics.length) findings.push({ diagnostics: data.diagnostics });
       quads += data.quads;
-      if (!data.positions.length && !data.translucentPositions.length) continue;
+      if (writer ? !data.quads : !data.positions.length && !data.translucentPositions.length) continue;
       const prefix = `memory/meshes/${fingerprint}/${key}`;
       chunkFiles.push(prefix);
-      chunks.set(prefix, packMeshData(data, chunkOrigin(key)));
+      chunks.set(prefix, writer ? writer.finishMesh() : data);
     }
     meshed = {
       chunkFiles,
       chunks,
       quads,
-      diagnostics: meshDiagnostics(meshes.values()),
+      diagnostics: meshDiagnostics(findings),
       textures: textured?.batches(),
-      chunkCount: textured ? meshes.size : chunkFiles.length,
+      chunkCount: textured ? chunkCount : chunkFiles.length,
     };
     shared.meshes.set(fingerprint, meshed);
   }
@@ -242,20 +256,16 @@ export async function preparePreviewJob(
       modelQuads += baked.length;
     }
   }
-  const legend = Object.keys(summary.materials).map((material) => {
-    const short = material.replace('minecraft:', '');
-    return { name: short, color: style[short] ?? materialDefinition(short)?.color ?? PLACEHOLDER_COLOR };
-  });
   const scene: RenderScene = {
     bounds: summary.bounds!,
     chunkFiles,
     view: job.camera,
     fit: job.fit ?? 'geometry',
-    title: job.title ?? `${loaded.definition.name} / ${job.artifactName}`,
+    title,
     diagnostics,
     markers: diagnosticMarkers(cli.findings ?? [], region),
     textures: models ? [...(meshed.textures ?? []), ...models.batches()] : meshed.textures,
-    ...(cli.noLegend ? {} : { legend }),
+    legend,
     lighting: { ambient: cli.ambient, exposure: cli.exposure, curve: cli.curve, day: cli.day },
     ...(job.direction ? { direction: job.direction } : {}),
     ...(job.eye ? { eye: job.eye } : {}),

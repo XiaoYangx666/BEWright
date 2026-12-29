@@ -85,7 +85,7 @@ Java 保留模型世界坐标，目标目录必须不存在；`import --edition 
 | 找不到编译入口或工具行为仍旧 | `bun run build`，重新启动 CLI/预览 |
 | 找不到建筑或重复 id | `list --json`，检查 manifest 与内容根；多个内容根是合并发现 |
 | `spawn EPERM` | 区分 launcher、tsx/esbuild 或浏览器子进程受限；CLI 优先直接运行 `dist/cli/index.js`，测试仍可能需要可启动子进程的环境 |
-| 没有浏览器 | `--no-render` 仅生成网格；截图仍需安装浏览器或设置 `BROWSER_CHANNEL`，不能把网格当成视觉检查 |
+| 没有浏览器 | 静态预览可用 `--renderer cpu`，非 ASCII 标题和图例可用 `--no-title --no-legend` 隐藏。纹理和常驻模式截图仍需浏览器。`--no-render` 仅生成网格，不能当成视觉检查 |
 | 修改后截图不变 | 查 `/state` 的 error/revision，再查监听目录；工具源码修改需重编并重启 |
 | 洋红占位或无法导出 | `blocks --name <name>` 或 `blocks --building <id> --report`，逐项看注册表、预览、碰撞及版本转换 |
 | 游戏正在运行、世界已存在 | 关闭对应游戏再写入，或选新的隔离目标；不自动使用 `--force` 或删除旧世界 |

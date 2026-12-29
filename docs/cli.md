@@ -11,7 +11,7 @@ bun dist/cli/index.js <command> [options]  # 仓库内推荐，不需要全局�
 `bewright` 直接执行 `dist/cli/index.js`。在源码仓库使用前先执行 `bun run build`。
 `npm link` 是指向本仓库的全局符号链接，无需反复 link；修改工具 `src/` 或 `packages/*/src/` 后仍需重新构建，常驻预览需重启。建筑 TS 在运行时加载。
 
-构建会同时生成 CLI 与 `@bewright/core`、`@bewright/blocks`、`@bewright/authoring`、`@bewright/structure`、`@bewright/preview`、`@bewright/world` 的编译产物，原有 `bewright/*` 入口继续可用。见[工作区构建与打包](architecture.md#运行方式为什么先编译)。
+构建会同时生成 CLI 与 `@bewright/core`、`@bewright/blocks`、`@bewright/authoring`、`@bewright/structure`、`@bewright/preview`、`@bewright/raster`、`@bewright/leveldb`、`@bewright/world` 的编译产物，原有 `bewright/*` 入口继续可用。见[工作区构建与打包](architecture.md#运行方式为什么先编译)。
 
 `bewright` 是安装后的命令，安装包同时提供等价的 `bw` 简写。`bewright help` / `--help` 打印命令总览，`--version` / `-v` 打印版本。源码示例使用编译入口。源码仓库自带的 `demo-arch` 支持 `height` 参数、`front` 机位及 `arch` 和 `base` 组件。
 
@@ -90,10 +90,12 @@ bun dist/cli/index.js build demo-arch --export            # 需要结构文件�
 
 渲染无头 PNG 到建筑的 `output/previews/`，每个视图输出一条路径。`--no-render` 只生成内存网格。
 
-静态预览的网格只留在内存里发给渲染器，不写磁盘：同一次命令里内容相同的视图（例如只差机位的全模型视图）复用同一份网格，所有视图共用一次浏览器进程。
+静态预览默认按视图选择后端。CPU 直接读取内存网格，不启动浏览器。使用资源包纹理、非 ASCII 标题或图例、非 `#RGB` / `#RRGGBB` 背景色的视图会说明原因并使用浏览器。只想检查几何时可以用 `--no-title --no-legend` 隐藏文字，诊断标记仍保留。`--report` 输出的 `.render.json` 中 `device` 表示实际后端。
 
 ```powershell
 bun dist/cli/index.js preview demo-arch --name demo-arch
+bun dist/cli/index.js preview demo-arch --renderer cpu --ssaa 2 --report
+bun dist/cli/index.js preview demo-arch --renderer browser --name browser-reference
 bun dist/cli/index.js preview demo-arch --list                  # 列出建筑声明的视图
 bun dist/cli/index.js preview demo-arch --view-name front       # 用声明视图的机位与配色
 bun dist/cli/index.js preview demo-arch --all-views           # 一次渲染所有声明视图
@@ -110,7 +112,7 @@ bun dist/cli/index.js preview demo-arch --param height=6 --name tall-arch
 | `--out DIR` | 覆盖 PNG 输出目录 |
 | `--report` | 保存静态预览诊断和渲染数据 |
 | `--view-name <name>` | 使用声明视图：其 region、相机（view/direction/eye/target/fit）与 style |
-| `--all-views` | 渲染全部声明视图，每个声明的视图名作为产物前缀。同一个模型只生成一次、只差机位的视图只网格化一次，全部视图共用一次浏览器；不写任何磁盘缓存 |
+| `--all-views` | 渲染全部声明视图，每个声明的视图名作为产物前缀。同一个模型只生成一次、只差机位的视图只网格化一次，需要浏览器的视图共用一次浏览器进程 |
 | `--focus <id>` | 按组件取景，保留附近上下文 |
 | `--isolate a,b` | 只显示指定组件 |
 | `--hide a,b` | 隐藏指定组件 |
@@ -125,6 +127,9 @@ bun dist/cli/index.js preview demo-arch --param height=6 --name tall-arch
 | `--background <color>` | 静态预览背景色，默认 `#eaf0f4`；接受 CSS 颜色 |
 | `--width/--height N` | 视口尺寸，默认 1280×960 |
 | `--no-render` | 只生成网格，不启动浏览器 |
+| `--renderer auto\|cpu\|browser` | 静态预览后端。默认 `auto`。指定 `cpu` 时遇到不支持的内容会报错；`browser` 强制使用 Three.js + Playwright |
+| `--ssaa 1\|2` | CPU 超采样，默认 1。2 表示宽高各加倍后取四个样本的均值，整批视图都需支持 CPU；含超采样的单张画布最多 33,554,432 个样本 |
+| `--no-title` | 隐藏静态预览标题 |
 | `--no-legend` | 静态预览不绘制底部材料图例 |
 | `--check` | 静态预览执行当前主模型检查，红框标错误、黄框标未知/警告，选区外不显示；不支持 watch/agent 或其他生成函数的视图 |
 | `--light` | 启用方块光与天空光传播；**默认关闭**，开关会改变光照通道与着色 |
@@ -138,7 +143,7 @@ bun dist/cli/index.js preview demo-arch --param height=6 --name tall-arch
 | `--watch-path <目录>` | 额外监听共享源码目录，可重复；需要 `--watch` |
 | `--json` | 输出机器可读的渲染结果或指标 |
 
-组件参数（`--focus/--isolate/--hide`）只对返回 `Components` 的建筑有效。浏览器默认用已安装的 Chrome；用 `BROWSER_CHANNEL=msedge` 或 `chromium` 切换，或先 `bunx playwright install chromium`；无浏览器时用 `--no-render`。
+组件参数（`--focus/--isolate/--hide`）只对返回 `Components` 的建筑有效。浏览器默认用已安装的 Chrome；用 `BROWSER_CHANNEL=msedge` 或 `chromium` 切换，或先 `bunx playwright install chromium`。`--agent` 和 `--watch` 仍使用浏览器，不接受 `--renderer` 或 `--ssaa`。
 
 常驻模式示例：`bun dist/cli/index.js preview demo-arch --watch --port 4100 --view-name front`。
 页面的机位下拉框可直接切换同一模型的声明机位和四个全景方向，不重新生成或下载网格。

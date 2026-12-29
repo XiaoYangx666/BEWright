@@ -4,6 +4,7 @@ export const BEWRIGHT_LIBRARIES = [
   '@bewright/blocks',
   '@bewright/structure',
   '@bewright/preview',
+  '@bewright/raster',
 ] as const;
 
 export function toolPackageImport(specifier: string): string | undefined {

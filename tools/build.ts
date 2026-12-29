@@ -27,7 +27,7 @@ try {
   );
 
   const outputs = [['src', 'dist']];
-  for (const name of ['core', 'blocks', 'authoring', 'structure', 'preview', 'leveldb', 'world'])
+  for (const name of ['core', 'blocks', 'authoring', 'structure', 'preview', 'raster', 'leveldb', 'world'])
     outputs.push([join('packages', name, 'src'), join('packages', name, 'dist')]);
   for (const [from, to] of outputs) {
     await rm(join(root, to), { recursive: true, force: true });
