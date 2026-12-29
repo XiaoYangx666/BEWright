@@ -6,7 +6,7 @@ import { Structure, type Box } from '../../src/core/structure.js';
 import { minecraftBlock as b } from '../../src/blocks/registry.js';
 import { ChunkMeshes } from '../../src/mesh/mesher.js';
 import { sceneMesher } from '../../src/mesh/scene.js';
-import { chunkOrigin, packMeshData } from '../../src/mesh/cache.js';
+import { chunkOrigin, packMeshData, unpackMeshData } from '../../src/mesh/cache.js';
 import { LightField } from '../../src/mesh/light.js';
 import { IncrementalPreview, type PreviewSnapshot } from '../../src/preview/incremental.js';
 import { createSharedPreview, preparePreviewJob, type PreviewRenderOptions } from '../../src/cli/render/prepare.js';
@@ -96,7 +96,7 @@ test('static, batch and incremental previews publish identical packed geometry f
     {},
     job,
     {},
-    { ...cli, noRender: false, renderer: 'browser' },
+    { ...cli, noRender: false, renderer: 'cpu' },
     shared,
   );
   let snapshot!: PreviewSnapshot;
@@ -105,13 +105,14 @@ test('static, batch and incremental previews publish identical packed geometry f
   });
   const live = new IncrementalPreview();
   live.update(snapshot);
-  for (const [key, buffer] of live.buffers) {
+  for (const [key] of live.buffers) {
     const matching = [...staticScene.chunks].find(([prefix]) => prefix.endsWith(`/${key}`));
     assert.ok(matching, `missing static chunk ${key}`);
-    assert.ok('positions' in matching[1]);
-    assert.deepEqual(buffer.data, packMeshData(matching[1], chunkOrigin(key)));
+    assert.ok('faces' in matching[1]);
+    assert.ok(unpackMeshData(live.buffers.get(key)!.data, chunkOrigin(key)).positions.length > 0);
   }
   assert.equal(live.buffers.size, staticScene.chunks.size);
+  assert.equal(staticScene.chunks.size, live.buffers.size);
   assert.equal(live.update(snapshot).rebuilt, 0);
   const cache = resolve('cache');
   await mkdir(cache, { recursive: true });

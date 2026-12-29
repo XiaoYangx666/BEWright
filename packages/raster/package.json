@@ -13,7 +13,11 @@
   },
   "dependencies": {
     "@bewright/core": "workspace:*",
-    "@bewright/preview": "workspace:*"
+    "@bewright/preview": "workspace:*",
+    "fast-png": "7.0.1",
+    "fontkit": "2.0.4"
   },
-  "engines": { "node": ">=23.6" }
+  "engines": {
+    "node": ">=23.6"
+  }
 }

@@ -1,11 +1,12 @@
 /**
- * CPU overlay text for raster previews. Mirrors the browser renderer's labels:
- * title (#12324a, top-left), placeholder diagnostic (#c026a8), and a light
- * legend bar (#25405a on rgba(234,240,244,0.82) at the bottom).
+ * CPU overlay text for raster previews draws a title (#12324a, top-left),
+ * placeholder diagnostic (#c026a8), and a light legend bar (#25405a on
+ * rgba(234,240,244,0.82) at the bottom).
  *
- * Only ASCII 32..126 is supported. Callers should fall back to the browser
- * renderer when a label contains non-ASCII text.
+ * ASCII uses the built-in 5x7 bitmap font. Other scripts use a locally
+ * installed outline font through fontkit, with no browser dependency.
  */
+import { glyphAdvance, glyphMask } from './font.js';
 
 export type OverlayLegendEntry = Readonly<{ name: string; color: string }>;
 export type OverlayDiagnostic = Readonly<{ count: number }>;
@@ -192,12 +193,37 @@ class Canvas {
     }
   }
 
+  fallbackGlyph(x: number, y: number, scale: number, color: Rgb, alpha: number): void {
+    const s = Math.max(1, scale);
+    const size = GLYPH_H * scale;
+    this.rect(x + s, y, size - 2 * s, s, color, alpha);
+    this.rect(x + s, y + size - s, size - 2 * s, s, color, alpha);
+    this.rect(x, y + s, s, size - 2 * s, color, alpha);
+    this.rect(x + size - s, y + s, s, size - 2 * s, color, alpha);
+  }
+
   text(value: string, x: number, y: number, scale: number, color: Rgb, alpha = 1): void {
     let cursor = x;
+    const size = GLYPH_H * scale;
     for (const char of value) {
       const code = char.charCodeAt(0);
-      if (code >= 32 && code <= 126) this.glyph(char, cursor, y, scale, color, alpha);
-      cursor += (GLYPH_W + 1) * scale;
+      if (code >= 32 && code <= 126) {
+        this.glyph(char, cursor, y, scale, color, alpha);
+        cursor += (GLYPH_W + 1) * scale;
+      } else {
+        const mask = glyphMask(char, size);
+        if (!mask) this.fallbackGlyph(cursor, y, scale, color, alpha);
+        else {
+          const baseline = y + size - Math.max(1, Math.round(scale * 0.5));
+          for (let gy = 0; gy < mask.height; gy++) {
+            for (let gx = 0; gx < mask.width; gx++) {
+              const a = mask.alpha[gy * mask.width + gx]!;
+              if (a > 0) this.blend(cursor + mask.offsetX + gx, baseline + mask.offsetY + gy, color, alpha * a);
+            }
+          }
+        }
+        cursor += glyphAdvance(char, size);
+      }
     }
   }
 }
@@ -206,13 +232,38 @@ function sanitize(value: string): string {
   let out = '';
   for (const char of value) {
     const code = char.charCodeAt(0);
-    out += code >= 32 && code <= 126 ? char : code === 9 || code === 10 || code === 13 ? ' ' : '?';
+    out += code < 32 || code === 127 ? (code === 9 || code === 10 || code === 13 ? ' ' : ' ') : char;
   }
   return out;
 }
 
-function textWidth(value: string, scale: number): number {
-  return value.length === 0 ? 0 : (value.length * (GLYPH_W + 1) - 1) * scale;
+function charStep(char: string, scale: number): number {
+  const code = char.charCodeAt(0);
+  return code >= 32 && code <= 126 ? (GLYPH_W + 1) * scale : glyphAdvance(char, GLYPH_H * scale);
+}
+
+function textWidth(value: string, scale: number, maxWidth = Infinity): number {
+  let cursor = 0;
+  for (const char of value) cursor += charStep(char, scale);
+  // Adjacent ASCII cells share the one-pixel tracking gap, matching the bitmap.
+  if (cursor > 0) {
+    const last = value[value.length - 1]!;
+    const code = last.charCodeAt(0);
+    cursor -= code >= 32 && code <= 126 ? scale : 1;
+  }
+  return Math.min(maxWidth, cursor);
+}
+
+function fitText(value: string, scale: number, maxWidth: number): string {
+  let width = 0;
+  let out = '';
+  for (const char of value) {
+    const step = charStep(char, scale);
+    if (width + step > maxWidth) break;
+    out += char;
+    width += step;
+  }
+  return out;
 }
 
 /** Draw ASCII title, diagnostics, and legend onto an RGB buffer in place. */
@@ -225,7 +276,6 @@ export function drawOverlay(rgb: Uint8Array, width: number, height: number, opti
   const pad = Math.max(2, 4 * (scale / 2));
   const margin = Math.max(2, 8 * (scale / 2));
   const lineH = GLYPH_H * scale;
-  const advance = (GLYPH_W + 1) * scale;
 
   const title = options.title ? sanitize(options.title) : '';
   const total = (options.diagnostics ?? []).reduce(
@@ -237,9 +287,9 @@ export function drawOverlay(rgb: Uint8Array, width: number, height: number, opti
   let cursorY = margin;
   const drawPanelText = (value: string, color: Rgb, bg: Rgb, maxWidth: number): void => {
     if (!value || cursorY + lineH + pad * 2 > h) return;
-    const shown = value.slice(0, Math.max(0, Math.floor((maxWidth - pad * 2) / advance)));
+    const shown = fitText(value, scale, Math.max(0, maxWidth - pad * 2));
     if (!shown) return;
-    const panelW = Math.min(w - margin * 2, textWidth(value, scale) + pad * 2);
+    const panelW = Math.min(w - margin * 2, textWidth(shown, scale) + pad * 2);
     const panelH = lineH + pad * 2;
     if (panelW <= 0 || panelH <= 0) return;
     canvas.rect(margin, cursorY, panelW, panelH, bg, 0.72);
@@ -266,7 +316,7 @@ export function drawOverlay(rgb: Uint8Array, width: number, height: number, opti
   const items: Item[] = [];
   for (const entry of entries) {
     const label = sanitize(entry.name ?? '');
-    const width = swatch + gap + textWidth(label, legendScale);
+    const width = swatch + gap + textWidth(label.slice(0, 256), legendScale);
     items.push({ label, color: parseColor(entry.color ?? '', [128, 128, 128]), width });
   }
 
@@ -310,8 +360,7 @@ export function drawOverlay(rgb: Uint8Array, width: number, height: number, opti
       canvas.rect(x, swatchY, swatch, swatch, [128, 148, 165], 1);
       canvas.rect(x + border, swatchY + border, swatch - border * 2, swatch - border * 2, item.color, 1);
       const tx = x + swatch + gap;
-      const maxChars = Math.max(0, Math.floor((panelX + panelW - itemPadX - tx) / ((GLYPH_W + 1) * legendScale)));
-      const label = item.label.slice(0, maxChars);
+      const label = fitText(item.label, legendScale, Math.max(0, panelX + panelW - itemPadX - tx));
       canvas.text(label, tx, y, legendScale, [37, 64, 90]);
       x += item.width + gap;
     }

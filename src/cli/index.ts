@@ -13,7 +13,7 @@ if (import.meta.url.endsWith('.js') || 'bun' in process.versions) {
 
 type CommandModule = Record<string, unknown>;
 type CommandSpec = {
-  /** Loaded on demand: the renderer pulls Playwright, which no import needs. */
+  /** Loaded on demand so unrelated commands avoid pulling in preview dependencies. */
   load: () => Promise<CommandModule>;
   run: string;
   help: string;

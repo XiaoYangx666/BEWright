@@ -20,7 +20,7 @@ export type CachedView = {
   bytes: number;
   diagnostics: MeshDiagnostic[];
   config?: string;
-  parts?: Record<string, { prefix: string; quads: number; diagnostics: MeshDiagnostic[] }>;
+  parts?: Record<string, { prefix: string; quads: number; diagnostics: MeshDiagnostic[]; bounds?: Box }>;
 };
 
 export type MeshCacheIndex = {
@@ -157,6 +157,30 @@ export async function pruneMeshCache(cacheDir: string, files: ReadonlySet<string
       .filter((file) => !live.has(file) && PACKED_NAME.test(file))
       .map((file) => rm(join(cacheDir, file), { force: true })),
   );
+}
+
+/** Axis-aligned geometry bounds of a chunk mesh, or null when empty. */
+export function chunkMeshBounds(data: MeshData): Box | null {
+  let minX = Infinity,
+    minY = Infinity,
+    minZ = Infinity,
+    maxX = -Infinity,
+    maxY = -Infinity,
+    maxZ = -Infinity;
+  for (const positions of [data.positions, data.translucentPositions]) {
+    for (let i = 0; i < positions.length; i += 3) {
+      const x = positions[i],
+        y = positions[i + 1],
+        z = positions[i + 2];
+      if (x < minX) minX = x;
+      if (y < minY) minY = y;
+      if (z < minZ) minZ = z;
+      if (x > maxX) maxX = x;
+      if (y > maxY) maxY = y;
+      if (z > maxZ) maxZ = z;
+    }
+  }
+  return minX <= maxX ? { min: [minX, minY, minZ], max: [maxX, maxY, maxZ] } : null;
 }
 
 /** Scene-relative prefix for a packed chunk, e.g. `cache/meshes/<id>/m1a2b.<key>`. */

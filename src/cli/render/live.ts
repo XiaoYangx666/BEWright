@@ -7,8 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { resolve } from 'node:path';
 import { IncrementalPreview, type PreviewSnapshot } from '../../preview/incremental.js';
 import { livePage } from './live-page.js';
-import { launchHeadlessBrowser } from './browser.js';
-import type { Browser, Page } from 'playwright';
+import { unpackMeshData } from '../../mesh/cache.js';
 import type { SnapshotRequest } from './prepare.js';
 
 /** Compiled builds use the sibling dist worker; tsx source mode needs the TS file. */
@@ -48,29 +47,7 @@ export async function startLivePreview(options: {
   let lightRequested = options.request.cli.light;
   let lightEnabled = lightRequested;
   let pose: Pose | null = null;
-  // The screenshot browser is launched lazily on the first /screenshot call; a
-  // plain watch server keeps running without Playwright.
-  let browser: Browser | null = null;
-  let pagePromise: Promise<Page> | null = null;
   let shotChain: Promise<void> = Promise.resolve();
-  const ensurePage = (): Promise<Page> => {
-    if (!pagePromise) {
-      pagePromise = (async () => {
-        const address = server.address();
-        const port = typeof address === 'object' && address ? address.port : options.port;
-        browser = await launchHeadlessBrowser();
-        const page = await browser.newPage({ viewport: { width: 1280, height: 960 } });
-        await page.goto(`http://127.0.0.1:${port}/`);
-        await page.waitForFunction(
-          () => Boolean((window as unknown as { blockwrightPreview?: unknown }).blockwrightPreview),
-          undefined,
-          { timeout: 120_000 },
-        );
-        return page;
-      })();
-    }
-    return pagePromise;
-  };
   const cache = new IncrementalPreview();
   const clients = new Set<ServerResponse>();
   let metadata: PreviewSnapshot['camera'] | undefined;
@@ -163,7 +140,7 @@ export async function startLivePreview(options: {
         response.end(JSON.stringify(pose));
         return;
       }
-      // One PNG per request, rendered by the page itself at the requested pose.
+      // One PNG per request, rendered in-process without a browser.
       if (url.pathname === '/screenshot') {
         try {
           const params = url.searchParams;
@@ -199,22 +176,70 @@ export async function startLivePreview(options: {
                 response.end(JSON.stringify({ error: 'model not ready', status }));
                 return;
               }
-              const page = await ensurePage();
-              const revision = cache.revision;
-              await page.waitForFunction(
-                (expected) => (window as unknown as { blockwrightPreview: { revision: number } }).blockwrightPreview
-                  .revision >= expected,
-                revision,
-                { timeout: 60_000 },
-              );
-              const dataUrl = (await page.evaluate(
-                async (shotOptions) =>
-                  await (window as unknown as { blockwrightPreview: { snapshot(shot: ShotOptions): Promise<string> } })
-                    .blockwrightPreview.snapshot(shotOptions),
-                shot,
-              )) as string;
+              const width = shot.width ?? 1280;
+              const height = shot.height ?? 960;
+              if (!Number.isSafeInteger(width) || !Number.isSafeInteger(height) || width < 1 || height < 1)
+                throw new Error('width and height must be positive integers');
+              const { rasterize } = await import('@bewright/raster');
+              const { encodePng } = await import('@bewright/preview/views');
+              const originOf = (key: string) =>
+                key.split(',').map((value) => Number(value) * 16) as [number, number, number];
+              const meshes = [...cache.buffers].map(([key, entry]) => unpackMeshData(entry.data, originOf(key)));
+              const region = bounds;
+              if (!region) throw new Error('model bounds unavailable');
+              const current = pose ?? metadata ?? { camera: 'iso' };
+              const center: [number, number, number] = [
+                (region.min[0] + region.max[0]) / 2,
+                (region.min[1] + region.max[1]) / 2,
+                (region.min[2] + region.max[2]) / 2,
+              ];
+              const target = (shot.target ?? current.target ?? center).slice() as [number, number, number];
+              const directions: Record<string, [number, number, number]> = {
+                iso: [1, 0.85, 1],
+                top: [0, 1, 0.001],
+                front: [0, 0, 1],
+                side: [1, 0, 0],
+              };
+              let eye = shot.eye ? (shot.eye.slice() as [number, number, number]) : undefined;
+              if (!eye && current.eye) eye = current.eye.slice() as [number, number, number];
+              if (!eye) {
+                const cameraName = 'camera' in current ? current.camera : 'iso';
+                const direction = (('direction' in current && current.direction) ||
+                  directions[cameraName] ||
+                  directions.iso) as [number, number, number];
+                const length = Math.hypot(direction[0], direction[1], direction[2]) || 1;
+                const size = Math.max(
+                  Math.hypot(
+                    region.max[0] - region.min[0],
+                    region.max[1] - region.min[1],
+                    region.max[2] - region.min[2],
+                  ),
+                  4,
+                );
+                const distance = size / Math.sin((65 * Math.PI) / 360);
+                eye = [
+                  target[0] + (direction[0] / length) * distance,
+                  target[1] + (direction[1] / length) * distance,
+                  target[2] + (direction[2] / length) * distance,
+                ];
+              }
+              const activeLighting = {
+                ambient: shot.ambient ?? lighting.ambient,
+                exposure: shot.exposure ?? lighting.exposure,
+                curve: shot.curve ?? lighting.curve,
+                day: shot.day ?? lighting.day,
+              };
+              const frame = rasterize(meshes, {
+                bounds: region,
+                width,
+                height,
+                eye,
+                target,
+                background: options.background ?? '#181a20',
+                lighting: activeLighting,
+              });
               response.setHeader('Content-Type', 'image/png');
-              response.end(Buffer.from(dataUrl.slice(dataUrl.indexOf(',') + 1), 'base64'));
+              response.end(encodePng(width, height, frame.rgb));
             } catch (cause) {
               if (!response.headersSent) response.writeHead(500);
               response.end(cause instanceof Error ? cause.message : String(cause));
@@ -349,7 +374,6 @@ export async function startLivePreview(options: {
     clients.forEach((response) => response.end());
     server.close();
     server.closeAllConnections();
-    browser?.close().catch(() => undefined);
     process.off('SIGINT', close);
     process.off('SIGTERM', close);
   };

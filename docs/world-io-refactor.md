@@ -117,7 +117,7 @@ if (change.ready) await change.writeCopy(output);
 | `@bewright/blocks` | 依赖 core。版本化注册表、方块朝向和连接规则、形状与材质。自定义包文件加载单独入口。创作、编码、预览和世界写入共享同一套状态解释。 |
 | `@bewright/authoring` | 依赖 core、blocks。保留 `defineBuilding`、`createScene`、施工、地形、模型诊断和检查。接受已加载的定义与参数；不查目录、不写产物。 |
 | `@bewright/structure` | 依赖 core、blocks 和格式库。提供 `.mcstructure` 检查、普通模型编解码、原始字节传递。NBT 读写适配放在独立子路径，供世界格式复用。 |
-| `@bewright/preview` | 依赖 core、blocks。网格、光照、相机、实时网格更新、区域三视图和 SVG。库本身不需要 Three.js 或 Playwright；旧交互页面与截图命令仍由 CLI 编排。 |
+| `@bewright/preview` | 依赖 core、blocks。网格、光照、相机、实时网格更新、区域三视图和 SVG。库本身不需要 Three.js 或浏览器；交互页面与 CPU 截图命令由 CLI 编排。 |
 | `@bewright/leveldb` | 只处理字节键值、快照、查询、扫描和受检写入。无 Minecraft 类型、无 NBT，不依赖其他工作区包。 |
 | `@bewright/world` | 依赖 core、blocks、structure、leveldb。负责存档格式、选区、预演、应用、回读和新世界发布；`java` 与 `bedrock` 独立子入口均已纯 TypeScript 实现。无建筑工程、渲染器或游戏逻辑。 |
 | `bewright` | 保留包名和 `bw`、`bewright` 命令。项目发现、源码加载、布局文件、基线、打包和命令编排；旧子路径转导到各库。其他包不得反向导入此包。 |

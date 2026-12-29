@@ -46,7 +46,7 @@ the building's output/previews/ directory.
   --param k=v             building parameter override
   --width/--height N      viewport size (default 1280x960)
   --no-render             mesh only, skip drawing
-  --renderer auto|cpu|browser  static preview renderer (default: auto)
+  --renderer auto|cpu     static preview renderer (default: auto; CPU is the only backend)
   --ssaa 1|2              CPU supersampling factor (default: 1)
   --no-title              omit the title (useful for non-ASCII names on CPU)
   --no-legend             omit the bottom material legend from PNGs
@@ -148,8 +148,7 @@ export async function previewCommand(argv: string[], capture?: (snapshot: Previe
   if (!Number.isSafeInteger(width) || !Number.isSafeInteger(height) || width < 16 || height < 16)
     throw new Error('--width/--height must be integers >= 16');
   const rendererName = values.renderer ?? 'auto';
-  if (!['auto', 'cpu', 'browser'].includes(rendererName))
-    throw new Error('--renderer must be one of auto, cpu, browser');
+  if (!['auto', 'cpu'].includes(rendererName)) throw new Error('--renderer must be one of auto, cpu');
   const ssaaValue = values.ssaa ?? '1';
   if (!['1', '2'].includes(ssaaValue)) throw new Error('--ssaa must be 1 or 2');
   const supersample = Number(ssaaValue) as 1 | 2;
@@ -162,7 +161,7 @@ export async function previewCommand(argv: string[], capture?: (snapshot: Previe
     slice: parseSlice(values.cut, values.slice),
   };
   const cli: PreviewRenderOptions = {
-    renderer: rendererName as 'auto' | 'cpu' | 'browser',
+    renderer: rendererName as 'auto' | 'cpu',
     styleName,
     noRender: Boolean(values['no-render']),
     noTitle: Boolean(values['no-title']),

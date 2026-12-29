@@ -183,6 +183,7 @@ async function buildViews(
     {
       MESH_CACHE_VERSION,
       cachedViewUsable,
+      chunkMeshBounds,
       chunkOrigin,
       meshChunkPrefix,
       meshFingerprint,
@@ -283,14 +284,23 @@ async function buildViews(
         const meshStarted = performance.now();
         const mesher = sceneMesher(targetWorld, region, view.style ?? {}, viewLight);
         meshSource = previous ? 'partial' : 'built';
+        const MESH_WRITE_BATCH = 16;
         const prefix = `m${fingerprint}`;
         const chunks: string[] = [];
         const pending: { baseName: string; data: MeshData; origin: number[] }[] = [];
         let quads = 0;
+        let bytes = 0;
         const parts: NonNullable<CachedView['parts']> = {};
         const keys = [...targetWorld.chunks].filter(([, chunk]) =>
           chunk.origin.every((v, i) => v < region.max[i] && v + 16 > region.min[i]),
         );
+        const flushPending = async () => {
+          if (!pending.length) return;
+          const flushStarted = performance.now();
+          bytes += await writePackedMeshes(cacheDir, pending);
+          cacheMs += performance.now() - flushStarted;
+          pending.length = 0;
+        };
         for (const [key] of keys) {
           const [cx, , cz] = key.split(',').map(Number);
           const oldPart = previous?.parts?.[key];
@@ -304,13 +314,18 @@ async function buildViews(
           if (!data || (!data.positions.length && !data.translucentPositions.length)) continue;
           chunks.push(key);
           quads += data.quads;
-          parts[key] = { prefix, quads: data.quads, diagnostics: data.diagnostics };
+          const meshBounds = chunkMeshBounds(data);
+          parts[key] = {
+            prefix,
+            quads: data.quads,
+            diagnostics: data.diagnostics,
+            ...(meshBounds ? { bounds: meshBounds } : {}),
+          };
           pending.push({ baseName: `${prefix}.${key}`, data, origin: chunkOrigin(key) });
+          if (pending.length >= MESH_WRITE_BATCH) await flushPending();
         }
-        meshMs = performance.now() - meshStarted;
-        const cacheStarted = performance.now();
-        const bytes = await writePackedMeshes(cacheDir, pending);
-        cacheMs = performance.now() - cacheStarted;
+        await flushPending();
+        meshMs = performance.now() - meshStarted - cacheMs;
         entry = { prefix, chunks, quads, bytes, config, parts, diagnostics: meshDiagnostics(Object.values(parts)) };
       }
       produced.set(fingerprint, entry);

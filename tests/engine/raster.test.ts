@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { rasterize, type RasterMesh, type RasterOptions } from '@bewright/raster';
+import { createRasterSession, rasterize, type RasterMesh, type RasterOptions } from '@bewright/raster';
 import { Structure, block } from '@bewright/core';
 import { mesh, packMeshData, unpackMeshData, QuadWriter, QUAD_STRIDE } from '@bewright/preview';
 import { minecraftBlock } from '@bewright/blocks';
@@ -131,5 +131,23 @@ test('markers remain visible through geometry and excessive allocations fail ear
   const rgb = rasterize([pane(1, [0, 0, 1])], scene).rgb;
   assert.ok(rgb.some((n, i) => i % 3 === 0 && n === 255 && rgb[i + 1] === 49 && rgb[i + 2] === 89));
   assert.throws(() => rasterize([], { ...options, width: 1e10 }), /size/);
-  assert.throws(() => rasterize([], { ...options, background: 'red' }), /background/);
+  assert.throws(() => rasterize([], { ...options, background: 'not-a-color' }), /background/);
+  assert.equal(rasterize([], { ...options, background: 'red' }).rgb[0], 255);
+});
+
+test('streaming raster session matches batch rasterize and rejects fit: geometry without eye', () => {
+  const panes = [pane(0.8, [1, 0, 0], true), pane(-0.4, [1, 1, 1], true), pane(0, [0, 0, 1]), pane(-1, [1, 0, 0])];
+  assert.throws(() => createRasterSession({ ...options, fit: 'geometry' }), /fit: "bounds"/);
+  for (const scene of [
+    { ...options, fit: 'bounds' as const, supersample: 2 as const },
+    { ...options, eye: [0, 0.3, 2.5] as [number, number, number], target: [0, 0, 0] as [number, number, number] },
+  ]) {
+    const expected = rasterize(panes, scene);
+    const session = createRasterSession(scene);
+    for (const chunk of panes) session.push(chunk);
+    const actual = session.finish();
+    assert.equal(actual.triangles, expected.triangles);
+    assert.equal(actual.drawCalls, expected.drawCalls);
+    assert.ok(Buffer.compare(expected.rgb, actual.rgb) === 0);
+  }
 });

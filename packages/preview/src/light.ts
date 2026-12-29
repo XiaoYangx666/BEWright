@@ -1,4 +1,4 @@
-import { CHUNK, type Structure, type State } from '@bewright/core';
+import { assertBox, CHUNK, type Box, type Structure, type State } from '@bewright/core';
 import { registryBlock } from '@bewright/blocks/registry';
 
 /**
@@ -41,6 +41,8 @@ export function lightOpacity(state: State): number {
     return 0; // Unknown names never block the preview's light.
   }
 }
+
+type LightWindow = Readonly<{ minX: number; maxX: number; minZ: number; maxZ: number }>;
 
 const OPAQUE = 255;
 const AIR_COST = 1;
@@ -144,6 +146,53 @@ export class LightField {
     field.recomputeSky();
     field.dirty.clear();
     return field;
+  }
+
+  /**
+   * Read-only windowed baseline for sharded meshing: allocates cost/block/sky
+   * grids only inside `region` expanded by `halo` blocks horizontally (16 by
+   * default, covering both block-light reach and horizontal sky flood).
+   * Skips `cellSignatures` since this field is discarded after its tile meshes.
+   */
+  static computeWindow(world: Structure, region: Box, halo = CHUNK): LightField {
+    assertBox(region);
+    if (!Number.isSafeInteger(halo) || halo < 0) throw new Error(`Light window halo must be a non-negative integer: ${halo}`);
+    const bounds: LightWindow = {
+      minX: region.min[0] - halo,
+      maxX: region.max[0] - 1 + halo,
+      minZ: region.min[2] - halo,
+      maxZ: region.max[2] - 1 + halo,
+    };
+    const field = new LightField(world);
+    const queue = new Int32Queue(3);
+    for (const [key, chunk] of world.chunks) {
+      const [ox, oy, oz] = chunk.origin;
+      if (ox + CHUNK <= bounds.minX || ox > bounds.maxX || oz + CHUNK <= bounds.minZ || oz > bounds.maxZ) continue;
+      field.installCost(key, chunk.cells);
+      for (let i = 0; i < chunk.cells.length; i++) {
+        const emit = field.emitCache[chunk.cells[i]];
+        if (!emit) continue;
+        const x = ox + Math.floor(i / 256),
+          y = oy + (Math.floor(i / 16) % 16),
+          z = oz + (i % 16);
+        field.write(x, y, z, emit, false);
+        queue.push(x, y, z);
+      }
+    }
+    field.flood(queue, bounds);
+    field.recomputeSky(undefined, bounds);
+    field.dirty.clear();
+    return field;
+  }
+
+  /** Resident grid counts for memory diagnostics and tests. */
+  get stats() {
+    return {
+      costChunks: this.cost.size,
+      blockChunks: this.block.size,
+      skyChunks: this.sky.size,
+      signatureChunks: this.cellSignatures.size,
+    };
   }
 
   snapshot(): LightFieldSnapshot {
@@ -388,7 +437,7 @@ export class LightField {
   }
 
   /** Standard monotonic flood: spread while the target cell gains level. */
-  private flood(queue: Int32Queue) {
+  private flood(queue: Int32Queue, bounds?: LightWindow) {
     const record = [0, 0, 0];
     while (queue.size) {
       queue.pop(record);
@@ -399,6 +448,7 @@ export class LightField {
         const nx = x + dx,
           ny = y + dy,
           nz = z + dz;
+        if (bounds && (nx < bounds.minX || nx > bounds.maxX || nz < bounds.minZ || nz > bounds.maxZ)) continue;
         const cost = this.costAt(nx, ny, nz);
         if (cost >= OPAQUE) continue;
         const target = level - Math.max(AIR_COST, cost);
@@ -419,7 +469,7 @@ export class LightField {
    * replaced and diffed against the previous one in the affected region, so
    * callers keep exact dirty chunks without incremental sky bookkeeping.
    */
-  private recomputeSky(changed?: readonly string[]) {
+  private recomputeSky(changed?: readonly string[], bounds?: LightWindow) {
     let minCx = Infinity,
       maxCx = -Infinity,
       minCy = Infinity,
@@ -443,13 +493,22 @@ export class LightField {
     // A changed opacity can affect its direct sky column and at most 15
     // horizontal steps of flood. Two halo chunks keep the old field at the
     // boundary unchanged; those values seed light entering the local region.
-    const local = changed?.length && changed.length <= 256
+    const local = !bounds && changed?.length && changed.length <= 256
       ? changed.map((key) => key.split(',').map(Number))
       : undefined;
-    const minX = Math.max((minCx - 1) * CHUNK, local ? (Math.min(...local.map((c) => c[0])) - 2) * CHUNK : -Infinity),
-      maxX = Math.min((maxCx + 2) * CHUNK - 1, local ? (Math.max(...local.map((c) => c[0])) + 3) * CHUNK - 1 : Infinity);
-    const minZ = Math.max((minCz - 1) * CHUNK, local ? (Math.min(...local.map((c) => c[2])) - 2) * CHUNK : -Infinity),
-      maxZ = Math.min((maxCz + 2) * CHUNK - 1, local ? (Math.max(...local.map((c) => c[2])) + 3) * CHUNK - 1 : Infinity);
+    const minX = bounds
+        ? bounds.minX
+        : Math.max((minCx - 1) * CHUNK, local ? (Math.min(...local.map((c) => c[0])) - 2) * CHUNK : -Infinity),
+      maxX = bounds
+        ? bounds.maxX
+        : Math.min((maxCx + 2) * CHUNK - 1, local ? (Math.max(...local.map((c) => c[0])) + 3) * CHUNK - 1 : Infinity);
+    const minZ = bounds
+        ? bounds.minZ
+        : Math.max((minCz - 1) * CHUNK, local ? (Math.min(...local.map((c) => c[2])) - 2) * CHUNK : -Infinity),
+      maxZ = bounds
+        ? bounds.maxZ
+        : Math.min((maxCz + 2) * CHUNK - 1, local ? (Math.max(...local.map((c) => c[2])) + 3) * CHUNK - 1 : Infinity);
+    const clampXZ = !!local || !!bounds;
     const topY = (maxCy + 2) * CHUNK - 1,
       bottomY = (minCy - 1) * CHUNK;
     const spanX = maxX - minX + 1,
@@ -607,7 +666,7 @@ export class LightField {
         const nx = x + dx,
           ny = y + dy,
           nz = z + dz;
-        if (ny < bottomY || (local && (nx < minX || nx > maxX || nz < minZ || nz > maxZ))) continue;
+        if (ny < bottomY || (clampXZ && (nx < minX || nx > maxX || nz < minZ || nz > maxZ))) continue;
         cx = Math.floor(nx / CHUNK);
         cy = Math.floor(ny / CHUNK);
         cz = Math.floor(nz / CHUNK);

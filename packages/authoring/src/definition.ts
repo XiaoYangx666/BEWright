@@ -16,6 +16,18 @@ type PreviewModelRef = Readonly<{
 export type BuildingModel = Structure | Components;
 export type BuildingEdition = 'bedrock' | 'java';
 
+/** Context passed to `BuildingDefinition.buildTile` for each horizontal column tile. */
+export type BuildingTileContext = Readonly<{
+  /** Core half-open region owned by this tile (mesh/export/write only this). */
+  region: Box;
+  /** Core region expanded horizontally by `halo` blocks for neighbor culling and connections. */
+  paddedRegion: Box;
+  /** Tile edge length along X and Z (a positive multiple of CHUNK = 16). */
+  shard: number;
+  /** Horizontal halo width in blocks (1 when unlit, 16 when lit). */
+  halo: number;
+}>;
+
 export type BuildingParamType = 'int' | 'number' | 'string' | 'boolean';
 export type BuildingParam = Readonly<{
   type: BuildingParamType;
@@ -142,6 +154,14 @@ export type BuildingDefinition = Readonly<{
   description?: string;
   params?: BuildingParams;
   build: (args: BuildingArgs) => BuildingModel;
+  /**
+   * Optional sharded generator for very large buildings. When supplied, sharded
+   * pipelines build, connect, mesh and stream one horizontal column tile at a
+   * time (with a small halo) instead of keeping the whole Structure in memory.
+   */
+  buildTile?: (args: BuildingArgs, tile: BuildingTileContext) => BuildingModel;
+  /** Edge length in blocks for `buildTile` (positive multiple of 16; defaults to 64). */
+  tileShard?: number;
   bounds: Box;
   spawn?: Vec3;
   views?: readonly BuildingView[];
@@ -177,6 +197,8 @@ export function defineBuilding(definition: BuildingDefinition): BuildingDefiniti
     if (names.has(view.name)) throw new Error(`Duplicate view name in ${definition.id}: ${view.name}`);
     names.add(view.name);
   }
+  if (definition.tileShard !== undefined && (!Number.isSafeInteger(definition.tileShard) || definition.tileShard < 16 || definition.tileShard % 16 !== 0))
+    throw new Error(`tileShard must be a positive multiple of 16 in ${definition.id}`);
   if (definition.tiles && definition.tiles.export) {
     const size = definition.tiles.export.shard;
     if (!Number.isSafeInteger(size) || size < 1)

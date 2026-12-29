@@ -71,51 +71,12 @@ test('preview --renderer cpu writes a PNG and honors --ssaa', async (t) => {
   }
 });
 
-test('explicit cpu rejects non-ASCII titles and unsupported backgrounds without writing files', async (t) => {
+test('cpu renders non-ASCII titles without writing files for invalid backgrounds', async (t) => {
   await mkdir('cache', { recursive: true });
   const root = await fixture('raster-cpu-text-fixture', `, { name: 'title', view: 'iso', title: '标题' }`);
   const out = await mkdtemp(join('cache', 'raster-cli-out-'));
   t.mock.method(console, 'log', () => {});
   try {
-    await assert.rejects(
-      () =>
-        previewCommand([
-          'raster-cpu-text-fixture',
-          '--content',
-          root,
-          '--view-name',
-          'title',
-          '--renderer',
-          'cpu',
-          '--width',
-          '64',
-          '--height',
-          '48',
-          '--out',
-          out,
-        ]),
-      /non-ASCII/,
-    );
-    await assert.rejects(
-      () =>
-        previewCommand([
-          'raster-cpu-text-fixture',
-          '--content',
-          root,
-          '--renderer',
-          'cpu',
-          '--background',
-          'red',
-          '--width',
-          '64',
-          '--height',
-          '48',
-          '--out',
-          out,
-        ]),
-      /background/,
-    );
-    assert.deepEqual(await readdir(out), []);
     await previewCommand([
       'raster-cpu-text-fixture',
       '--content',
@@ -124,28 +85,109 @@ test('explicit cpu rejects non-ASCII titles and unsupported backgrounds without 
       'title',
       '--renderer',
       'cpu',
-      '--no-title',
+      '--width',
+      '128',
+      '--height',
+      '96',
       '--out',
       out,
     ]);
-    assert.equal((await readdir(out)).length, 1);
+    const rendered = await readdir(out);
+    assert.equal(rendered.length, 1);
+    assert.deepEqual(pngSize(await readFile(join(out, rendered[0]!))), [128, 96]);
+    const invalidOut = await mkdtemp(join('cache', 'raster-cli-invalid-'));
+    try {
+      await assert.rejects(
+        () =>
+          previewCommand([
+            'raster-cpu-text-fixture',
+            '--content',
+            root,
+            '--renderer',
+            'cpu',
+            '--background',
+            'not-a-color',
+            '--width',
+            '64',
+            '--height',
+            '48',
+            '--out',
+            invalidOut,
+          ]),
+        /background/,
+      );
+      assert.deepEqual(await readdir(invalidOut), []);
+    } finally {
+      await rm(invalidOut, { recursive: true, force: true });
+    }
   } finally {
     await rm(root, { recursive: true, force: true });
     await rm(out, { recursive: true, force: true });
   }
 });
 
-test('auto fallback reasons cover textures, non-ASCII text and backgrounds', () => {
+test('static preview renders resource-pack textures entirely on the CPU', async (t) => {
+  await mkdir('cache', { recursive: true });
+  const root = await fixture('raster-texture-fixture');
+  const pack = join(root, 'rp');
+  await mkdir(join(pack, 'textures', 'blocks'), { recursive: true });
+  await writeFile(join(pack, 'blocks.json'), JSON.stringify({ stone: { textures: 'stone' } }));
+  await writeFile(
+    join(pack, 'textures', 'terrain_texture.json'),
+    JSON.stringify({ texture_data: { stone: { textures: 'textures/blocks/stone' } } }),
+  );
+  const { encode } = await import('fast-png');
+  await writeFile(
+    join(pack, 'textures', 'blocks', 'stone.png'),
+    encode({
+      width: 2,
+      height: 2,
+      channels: 4,
+      depth: 8,
+      data: new Uint8Array([255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255, 255, 255, 0, 255]),
+    }),
+  );
+  const out = await mkdtemp(join('cache', 'raster-cli-out-'));
+  const log = t.mock.method(console, 'log', () => {});
+  try {
+    await previewCommand([
+      'raster-texture-fixture',
+      '--content',
+      root,
+      '--renderer',
+      'cpu',
+      '--resource-pack',
+      pack,
+      '--width',
+      '128',
+      '--height',
+      '96',
+      '--out',
+      out,
+      '--report',
+      '--json',
+    ]);
+    const result = JSON.parse(log.mock.calls.at(-1)!.arguments.map(String).join(' '));
+    assert.equal(result.quads, 10);
+    const png = await readFile(resolve(result.image));
+    assert.deepEqual(pngSize(png), [128, 96]);
+    const render = JSON.parse(await readFile(join(out, 'preview.render.json'), 'utf8'));
+    assert.match(render.results[0].device, /CPU software rasterizer/);
+    assert.equal(JSON.parse(await readFile(join(out, 'preview.json'), 'utf8')).summary.materials['minecraft:stone'], 1);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+    await rm(out, { recursive: true, force: true });
+  }
+});
+
+test('CPU handles textures, non-ASCII text and CSS backgrounds without fallback', () => {
   const base: RenderScene = { bounds: { min: [0, 0, 0], max: [1, 1, 1] }, chunkFiles: [], title: 'Stone Hall' };
   assert.deepEqual(cpuFallbackReasons(base, '#eaf0f4'), []);
   const texture = { ...base, textures: [{ material: { id: 'stone' }, positions: new Float32Array() } as never] };
-  assert.match(cpuFallbackReasons(texture, '#eaf0f4').join('; '), /texture/);
-  assert.match(cpuFallbackReasons({ ...base, title: '石厅' }, '#eaf0f4').join('; '), /non-ASCII/);
-  assert.match(
-    cpuFallbackReasons({ ...base, legend: [{ name: '石材', color: '#888' }] }, '#eaf0f4').join('; '),
-    /non-ASCII/,
-  );
-  assert.match(cpuFallbackReasons(base, 'rgb(10, 20, 30)').join('; '), /background/);
+  assert.deepEqual(cpuFallbackReasons(texture, '#eaf0f4'), []);
+  assert.deepEqual(cpuFallbackReasons({ ...base, title: '石厅' }, '#eaf0f4'), []);
+  assert.deepEqual(cpuFallbackReasons({ ...base, legend: [{ name: '石材', color: '#888' }] }, '#eaf0f4'), []);
+  assert.deepEqual(cpuFallbackReasons(base, 'rgb(10, 20, 30)'), []);
   assert.deepEqual(cpuFallbackReasons(base, '#abc'), []);
 });
 

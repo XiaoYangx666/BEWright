@@ -94,13 +94,13 @@ src/                          工具本体与兼容入口（可独立发布）
 └── cli/                      命令行
     ├── index.ts              分发与帮助
     ├── args.ts               共享参数解析
-    ├── render/render.ts      静态渲染调度、CPU PNG 与 Playwright + Three.js
+    ├── render/render.ts      静态渲染调度与 CPU PNG
     ├── render/prepare.ts     模型选区、场景缓冲与实时快照准备；worker 直接接收解析后的请求
     ├── fixtures/             引擎自带样例（方块画廊）
     └── commands/             init/list/check/build/preview/export/import/deployment(target, deploy, diff)/pack/blocks/registry/clean
 ```
 
-八个工作区包各自提供公共入口，旧 `bewright/*` 入口继续可用。独立安装 `@bewright/preview` 可计算相机、构建和压缩网格、生成 SVG 及三视图 PNG，只依赖 core 和 blocks。`@bewright/authoring` 保留 `defineBuilding`、`createScene`、施工、地形与检查，不查目录、不写产物；`@bewright/world/java` 只写新 Java 世界，`@bewright/world/bedrock` 用 `@bewright/leveldb` 完成 Bedrock 存档读写，均不调用 sidecar。磁盘缓存、Three.js 页面和 Playwright 截图编排仍由 CLI 管理。详见 [Bedrock 存档层](bedrock-save-layer.md)。
+八个工作区包各自提供公共入口，旧 `bewright/*` 入口继续可用。独立安装 `@bewright/preview` 可计算相机、构建和压缩网格、生成 SVG 及三视图 PNG，只依赖 core 和 blocks。`@bewright/authoring` 保留 `defineBuilding`、`createScene`、施工、地形与检查，不查目录、不写产物；`@bewright/world/java` 只写新 Java 世界，`@bewright/world/bedrock` 用 `@bewright/leveldb` 完成 Bedrock 存档读写，均不调用 sidecar。磁盘缓存、Three.js 交互页面和 CPU 截图编排仍由 CLI 管理。详见 [Bedrock 存档层](bedrock-save-layer.md)。
 
 ## 数据流
 
@@ -118,7 +118,7 @@ building.ts (defineBuilding)
    report.json / manifest.json / scenes.json
 ```
 
-静态预览默认将无纹理的轴对齐四边形直接交给 `@bewright/raster`。每个面用 13 个 Float32 记录两对角点、带方向的轴、线性 RGB、方块光、天空光和不透明度。只在绘制时计算四个角并拆成两个三角形，避免为每个面常驻六个顶点的重复属性。浏览器路径沿用原始网格并在请求时封包。交互预览使用 Three.js；常驻服务截图仍用 Playwright。单次 `build` 不自动执行世界写入或截图。
+静态预览将无纹理的轴对齐四边形直接交给 `@bewright/raster`。每个面用 13 个 Float32 记录两对角点、带方向的轴、线性 RGB、方块光、天空光和不透明度。只在绘制时计算四个角并拆成两个三角形，避免为每个面常驻六个顶点的重复属性。资源包纹理通过 `fast-png` 解码后在 CPU 上采样；交互预览使用 Three.js，常驻服务 `/screenshot` 同样由进程内 CPU 渲染。单次 `build` 不自动执行世界写入或截图。
 
 ```ts
 import { rasterize } from '@bewright/raster';
@@ -131,7 +131,7 @@ const frame = rasterize([mesh(world, bounds)], {
 const png = encodePng(1280, 960, frame.rgb);
 ```
 
-`rasterize` 接受 `MeshData`、`unpackMeshData` 返回的数组通道或 `QuadWriter.finishMesh()` 生成的 `QuadMesh`，输出从上至下排列的 sRGB 字节。提供 `eye` 和 `target` 时使用垂直视场角 65° 的透视相机，先裁剪近远平面，再按倒数深度插值。正交相机支持按几何或边界取景。半透明三角形在所有区块间按平均深度从远到近混合，相交面可能出现次序误差。文字使用内置 ASCII 点阵字形；需要系统字体或纹理时使用[浏览器后端](cli.md#bewright-preview-building)。
+`rasterize` 接受 `MeshData`、`unpackMeshData` 返回的数组通道或 `QuadWriter.finishMesh()` 生成的 `QuadMesh`，输出从上至下排列的 sRGB 字节。提供 `eye` 和 `target` 时使用垂直视场角 65° 的透视相机，先裁剪近远平面，再按倒数深度插值。正交相机支持按几何或边界取景。半透明三角形在所有区块间按平均深度从远到近混合，相交面可能出现次序误差。ASCII 文字使用内置点阵字形，其他字符通过 `fontkit` 读取系统字体绘制；找不到字体时显示方框，可用 `BEWRIGHT_FONT` 指定字体文件。支持 `TextureBatch` 纹理（`opaque` / `cutout` / `blend`）。
 
 `content/model.ts` 负责共享模型阶段：`buildModel` 生成并取出 Structure/Components；`prepareModel` 显式选择 Bedrock 墙状态推导或保留源状态（Java 编码器独立推导目标连接）。它不执行建筑检查、渲染、导出或 I/O。`modelSession` 只在一次命令、固定参数内复用生成函数；预览准备结果按源模型和选区复用，不修改源模型，也不跨热更新缓存建筑函数。
 

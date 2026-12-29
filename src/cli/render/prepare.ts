@@ -215,9 +215,7 @@ export async function preparePreviewJob(
         return { name: short, color: style[short] ?? materialDefinition(short)?.color ?? PLACEHOLDER_COLOR };
       });
   const compact =
-    !cli.textures &&
-    (cli.noRender ||
-      (cli.renderer !== 'browser' && !cpuFallbackReasons({ title, legend }, cli.background ?? '#eaf0f4').length));
+    !cli.textures && (cli.noRender || !cpuFallbackReasons({ title, legend }, cli.background ?? '#eaf0f4').length);
   // A prepared world is immutable within this command. Camera-only views
   // can share its full content hash without re-reading every chunk.
   let fingerprints = shared.fingerprints.get(world);

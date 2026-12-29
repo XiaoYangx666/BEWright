@@ -75,60 +75,56 @@ test('diagnostic overlays show cell/region findings in the selected view without
   assert.equal(markers[1]?.color, '#ffb32c');
 });
 
-test(
-  'checked static preview renders current-model markers and returns the saved screenshot path',
-  { skip: process.env.BLOCKWRIGHT_LIVE_BROWSER_TEST !== '1' },
-  async () => {
-    const cache = resolve('cache');
-    await mkdir(cache, { recursive: true });
-    const root = await mkdtemp(join(cache, 'finish-preview-'));
-    const name = 'finish-preview-regression',
-      previewRoot = join(root, 'output', 'previews');
-    const originalLog = console.log,
-      logs: string[] = [];
-    try {
-      await writeFile(
-        join(root, 'blockwright.building.json'),
-        JSON.stringify({
-          schemaVersion: 1,
-          id: 'finish-preview-regression',
-          name: 'Finish preview regression',
-          entry: './building.ts',
-          status: 'wip',
-        }),
-      );
-      await writeFile(
-        join(root, 'building.ts'),
-        `import {defineBuilding,Structure,minecraftBlock,coordinateDiagnostic} from 'bewright';
+test('checked static preview renders current-model markers and returns the saved screenshot path', async () => {
+  const cache = resolve('cache');
+  await mkdir(cache, { recursive: true });
+  const root = await mkdtemp(join(cache, 'finish-preview-'));
+  const name = 'finish-preview-regression',
+    previewRoot = join(root, 'output', 'previews');
+  const originalLog = console.log,
+    logs: string[] = [];
+  try {
+    await writeFile(
+      join(root, 'blockwright.building.json'),
+      JSON.stringify({
+        schemaVersion: 1,
+        id: 'finish-preview-regression',
+        name: 'Finish preview regression',
+        entry: './building.ts',
+        status: 'wip',
+      }),
+    );
+    await writeFile(
+      join(root, 'building.ts'),
+      `import {defineBuilding,Structure,minecraftBlock,coordinateDiagnostic} from 'bewright';
       let builds=0;export default defineBuilding({id:'finish-preview-regression',name:'Finish preview regression',bounds:{min:[0,0,0],max:[4,4,4]},build:()=>{builds++;const s=new Structure();s.set(1,0,1,minecraftBlock('stone'));return s;},check:()=>{if(builds!==1)throw new Error('duplicate generation');return [coordinateDiagnostic({rule:'test.missing',position:[1,1,1],message:'marker fixture'})];}});`,
-      );
-      console.log = (...args) => logs.push(args.map(String).join(' '));
-      await previewCommand([
-        'finish-preview-regression',
-        '--content',
-        root,
-        '--check',
-        '--report',
-        '--json',
-        '--name',
-        name,
-        '--width',
-        '320',
-        '--height',
-        '240',
-      ]);
-      const result = JSON.parse(logs.at(-1)!);
-      assert.equal(resolve(result.image), join(previewRoot, `${name}-iso.png`));
-      assert.ok((await readFile(resolve(result.image))).length > 100);
-      const metadata = JSON.parse(await readFile(join(previewRoot, `${name}.json`), 'utf8'));
-      assert.equal(metadata.checkDiagnostics[0].rule, 'test.missing');
-      assert.equal(metadata.markers.length, 1);
-      assert.deepEqual(metadata.markers[0].bounds.min, [1, 1, 1]);
-    } finally {
-      console.log = originalLog;
-      await rm(root, { recursive: true, force: true });
-      for (const file of [`${name}-iso.png`, `${name}.json`, `${name}.render.json`])
-        await rm(join(previewRoot, file), { force: true });
-    }
-  },
-);
+    );
+    console.log = (...args) => logs.push(args.map(String).join(' '));
+    await previewCommand([
+      'finish-preview-regression',
+      '--content',
+      root,
+      '--check',
+      '--report',
+      '--json',
+      '--name',
+      name,
+      '--width',
+      '320',
+      '--height',
+      '240',
+    ]);
+    const result = JSON.parse(logs.at(-1)!);
+    assert.equal(resolve(result.image), join(previewRoot, `${name}-iso.png`));
+    assert.ok((await readFile(resolve(result.image))).length > 100);
+    const metadata = JSON.parse(await readFile(join(previewRoot, `${name}.json`), 'utf8'));
+    assert.equal(metadata.checkDiagnostics[0].rule, 'test.missing');
+    assert.equal(metadata.markers.length, 1);
+    assert.deepEqual(metadata.markers[0].bounds.min, [1, 1, 1]);
+  } finally {
+    console.log = originalLog;
+    await rm(root, { recursive: true, force: true });
+    for (const file of [`${name}-iso.png`, `${name}.json`, `${name}.render.json`])
+      await rm(join(previewRoot, file), { force: true });
+  }
+});

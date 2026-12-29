@@ -250,3 +250,34 @@ test('chunk buffers carry nine arrays with block and sky values per vertex', () 
   assert.ok(lights.every((value) => value > 0 && value <= 1));
   assert.ok(skies.every((value) => value > 0 && value <= 1));
 });
+
+test('windowed lighting matches full LightField inside core region while bounding memory', () => {
+  const world = new Structure();
+  // 8x1x8 chunks (128x128) floor with an overhang roof crossing the core boundary
+  world.fill({ min: [0, 0, 0], max: [128, 1, 128] }, stone);
+  world.fill({ min: [36, 8, 36], max: [84, 9, 84] }, stone);
+  // Glowstones inside halo (just outside core [48..64)) and inside core
+  world.set(45, 2, 55, glowstone);
+  world.set(55, 2, 55, glowstone);
+  world.set(66, 2, 55, glowstone);
+  // Far-away light sources that must not allocate inside the window
+  world.set(4, 2, 4, glowstone);
+  world.set(120, 2, 120, glowstone);
+
+  const core = { min: [48, 0, 48] as [number, number, number], max: [64, 16, 64] as [number, number, number] };
+  assert.throws(() => LightField.computeWindow(world, core, -1), /halo/);
+
+  const full = LightField.compute(world);
+  const windowed = LightField.computeWindow(world, core);
+
+  for (let x = core.min[0]; x < core.max[0]; x++)
+    for (let y = core.min[1]; y < core.max[1]; y++)
+      for (let z = core.min[2]; z < core.max[2]; z++) {
+        assert.equal(windowed.at(x, y, z), full.at(x, y, z), `block light mismatch at ${x},${y},${z}`);
+        assert.equal(windowed.skyAt(x, y, z), full.skyAt(x, y, z), `sky light mismatch at ${x},${y},${z}`);
+      }
+
+  assert.equal(windowed.stats.signatureChunks, 0);
+  assert.ok(windowed.stats.costChunks < full.stats.costChunks, `${windowed.stats.costChunks} < ${full.stats.costChunks}`);
+  assert.ok(windowed.stats.skyChunks < full.stats.skyChunks, `${windowed.stats.skyChunks} < ${full.stats.skyChunks}`);
+});

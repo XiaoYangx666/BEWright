@@ -15,7 +15,7 @@ bun dist/cli/index.js init my-pavilion
 # 3) 生成并执行构件 + 建筑检查
 bun dist/cli/index.js build my-pavilion
 
-# 4) 渲染全部声明视角（未装 Chrome 时自动回退到 Playwright Chromium）
+# 4) 渲染全部声明视角（纯 TypeScript CPU 渲染，无需浏览器）
 bun dist/cli/index.js preview my-pavilion --all-views
 ```
 

@@ -6,11 +6,26 @@ import { startLivePreview } from '../../src/cli/render/live.js';
 import type { SnapshotRequest } from '../../src/cli/render/prepare.js';
 
 function snapshotRequest(root: string, id = 'light-fixture', light = false): SnapshotRequest {
-  return { id, content: { roots: [root] }, params: {}, name: 'preview', camera: 'iso', options: {},
-    cli: { styleName: 'natural', noRender: false, width: 1280, height: 960,
-      light, ambient: 0.18, exposure: 1, curve: 1.45, day: 1 } };
+  return {
+    id,
+    content: { roots: [root] },
+    params: {},
+    name: 'preview',
+    camera: 'iso',
+    options: {},
+    cli: {
+      styleName: 'natural',
+      noRender: false,
+      width: 1280,
+      height: 960,
+      light,
+      ambient: 0.18,
+      exposure: 1,
+      curve: 1.45,
+      day: 1,
+    },
+  };
 }
-
 
 /** Tiny fixture model: one emitter, one wall, builds in well under a second. */
 async function writeFixture(root: string) {
@@ -205,42 +220,38 @@ test('lighting defaults to off and can be toggled at runtime; camera is scriptab
   }
 });
 
-test(
-  '/screenshot returns a PNG at the requested pose',
-  { skip: !process.env.BLOCKWRIGHT_LIVE_BROWSER_TEST, timeout: 120_000 },
-  async () => {
-    const parent = resolve('cache');
-    await mkdir(parent, { recursive: true });
-    const root = await mkdtemp(join(parent, 'screenshot-'));
-    await writeFixture(root);
-    const { close, server } = await startLivePreview({
-      request: snapshotRequest(root, 'light-fixture', true),
-      root,
-      port: 0,
-      watchPaths: [],
-    });
-    try {
-      const base = `http://127.0.0.1:${(server.address() as { port: number }).port}/`;
-      await waitReady(base);
-      const response = await fetch(
-        base + 'screenshot?eye=9,5,9&target=2,1,2&ambient=0.4&width=320&height=240',
-      );
-      assert.equal(response.headers.get('content-type'), 'image/png');
-      const bytes = Buffer.from(await response.arrayBuffer());
-      assert.ok(bytes.length > 1000, 'PNG payload expected');
-      assert.deepEqual([...bytes.subarray(0, 4)], [0x89, 0x50, 0x4e, 0x47]);
-      // The default pose (no eye/target) works too.
-      const plain = await fetch(base + 'screenshot');
-      assert.equal(plain.headers.get('content-type'), 'image/png');
-      await plain.arrayBuffer();
-      // The day factor must reach the render: the fixture's lit cell reads
-      // bright at day 1 and falls back to ambient at day 0.
-      const day = await fetch(base + 'screenshot?width=320&height=240&day=1').then((r) => r.arrayBuffer());
-      const night = await fetch(base + 'screenshot?width=320&height=240&day=0').then((r) => r.arrayBuffer());
-      assert.notDeepEqual(Buffer.from(day), Buffer.from(night), 'day factor must change the render');
-    } finally {
-      close();
-      await rm(root, { recursive: true, force: true });
-    }
-  },
-);
+test('/screenshot returns a PNG at the requested pose', { timeout: 120_000 }, async () => {
+  const parent = resolve('cache');
+  await mkdir(parent, { recursive: true });
+  const root = await mkdtemp(join(parent, 'screenshot-'));
+  await writeFixture(root);
+  const { close, server } = await startLivePreview({
+    request: snapshotRequest(root, 'light-fixture', true),
+    root,
+    port: 0,
+    watchPaths: [],
+  });
+  try {
+    const base = `http://127.0.0.1:${(server.address() as { port: number }).port}/`;
+    await waitReady(base);
+    const response = await fetch(base + 'screenshot?eye=9,5,9&target=2,1,2&ambient=0.4&width=320&height=240');
+    assert.equal(response.headers.get('content-type'), 'image/png');
+    const bytes = Buffer.from(await response.arrayBuffer());
+    assert.ok(bytes.length > 100, 'PNG payload expected');
+    assert.deepEqual([...bytes.subarray(0, 4)], [0x89, 0x50, 0x4e, 0x47]);
+    assert.equal(bytes.readUInt32BE(16), 320);
+    assert.equal(bytes.readUInt32BE(20), 240);
+    // The default pose (no eye/target) works too.
+    const plain = await fetch(base + 'screenshot');
+    assert.equal(plain.headers.get('content-type'), 'image/png');
+    await plain.arrayBuffer();
+    // The day factor must reach the render: the fixture's lit cell reads
+    // bright at day 1 and falls back to ambient at day 0.
+    const day = await fetch(base + 'screenshot?width=320&height=240&day=1').then((r) => r.arrayBuffer());
+    const night = await fetch(base + 'screenshot?width=320&height=240&day=0').then((r) => r.arrayBuffer());
+    assert.notDeepEqual(Buffer.from(day), Buffer.from(night), 'day factor must change the render');
+  } finally {
+    close();
+    await rm(root, { recursive: true, force: true });
+  }
+});

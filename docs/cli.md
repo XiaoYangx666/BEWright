@@ -90,16 +90,15 @@ bun dist/cli/index.js build demo-arch --export            # 需要结构文件�
 
 渲染无头 PNG 到建筑的 `output/previews/`，每个视图输出一条路径。`--no-render` 只生成内存网格。
 
-静态预览默认按视图选择后端。CPU 直接读取内存网格，不启动浏览器。使用资源包纹理、非 ASCII 标题或图例、非 `#RGB` / `#RRGGBB` 背景色的视图会说明原因并使用浏览器。只想检查几何时可以用 `--no-title --no-legend` 隐藏文字，诊断标记仍保留。`--report` 输出的 `.render.json` 中 `device` 表示实际后端。
+静态预览全部由纯 TypeScript 的 CPU 光栅化器完成，不启动浏览器或 Playwright。支持资源包纹理、中英文标题和常用 CSS 背景色。中文字符通过系统字体渲染（自动查找文泉驿、Noto CJK、微软雅黑、苹方等，也可用 `BEWRIGHT_FONT` 指定字体文件）；找不到字体时以方框代替。只想检查几何时可以用 `--no-title --no-legend` 隐藏文字，诊断标记仍保留。`--report` 输出的 `.render.json` 中 `device` 为 CPU 渲染器标识。
 
-`--report` 的视图 `.json` 中，`timings` 记录本视图生成模型、准备选区与统计、光照和网格准备耗时（毫秒），`meshReused` 表示是否复用了本次命令中已有的网格。`.render.json` 的 `peakRssMiB` 为所有视图渲染结束时 CLI 进程的内存高水位，不含独立浏览器进程。
+`--report` 的视图 `.json` 中，`timings` 记录本视图生成模型、准备选区与统计、光照和网格准备耗时（毫秒），`meshReused` 表示是否复用了本次命令中已有的网格。`.render.json` 的 `peakRssMiB` 为所有视图渲染结束时 CLI 进程的内存高水位。
 
 从仓库根执行 `bun run build` 后，用 `bun tools/bench-preview.ts examples/demo-arch 3` 启动三次独立的 800×600 CPU 等轴预览，输出各阶段数据、PNG 哈希和端到端耗时中位数。可替换建筑目录或追加 `--light`。基准隐藏标题和图例，自动清理临时产物。
 
 ```powershell
 bun dist/cli/index.js preview demo-arch --name demo-arch
 bun dist/cli/index.js preview demo-arch --renderer cpu --ssaa 2 --report
-bun dist/cli/index.js preview demo-arch --renderer browser --name browser-reference
 bun dist/cli/index.js preview demo-arch --list                  # 列出建筑声明的视图
 bun dist/cli/index.js preview demo-arch --view-name front       # 用声明视图的机位与配色
 bun dist/cli/index.js preview demo-arch --all-views           # 一次渲染所有声明视图
@@ -116,7 +115,7 @@ bun dist/cli/index.js preview demo-arch --param height=6 --name tall-arch
 | `--out DIR` | 覆盖 PNG 输出目录 |
 | `--report` | 保存静态预览诊断和渲染数据 |
 | `--view-name <name>` | 使用声明视图：其 region、相机（view/direction/eye/target/fit）与 style |
-| `--all-views` | 渲染全部声明视图，每个声明的视图名作为产物前缀。同一个模型只生成一次、只差机位的视图只网格化一次，需要浏览器的视图共用一次浏览器进程 |
+| `--all-views` | 渲染全部声明视图，每个声明的视图名作为产物前缀。同一个模型只生成一次、只差机位的视图只网格化一次 |
 | `--focus <id>` | 按组件取景，保留附近上下文 |
 | `--isolate a,b` | 只显示指定组件 |
 | `--hide a,b` | 隐藏指定组件 |
@@ -128,11 +127,11 @@ bun dist/cli/index.js preview demo-arch --param height=6 --name tall-arch
 | `--vanilla-data DIR` | 静态预览读取本机基岩版 `Content/data` 内的原版资源包，包括版本分层和 `__brarchive` |
 | `--resource-pack DIR` | 静态预览追加资源包目录，可重复，后面的资源包优先。加载地形贴图和 `models/` 下的模型 |
 | `--name <slug>` | 产物名前缀，默认 `preview`；PNG 实际文件名为 `<产物名>-<机位>.png`，例如 `preview-iso.png` |
-| `--background <color>` | 静态预览背景色，默认 `#eaf0f4`；接受 CSS 颜色 |
+| `--background <color>` | 静态预览背景色，默认 `#eaf0f4`；接受 `#RGB` / `#RRGGBB`、`rgb(...)` / `rgba(...)` 和常见颜色名 |
 | `--width/--height N` | 视口尺寸，默认 1280×960 |
-| `--no-render` | 只生成网格，不启动浏览器 |
-| `--renderer auto\|cpu\|browser` | 静态预览后端。默认 `auto`。指定 `cpu` 时遇到不支持的内容会报错；`browser` 强制使用 Three.js + Playwright |
-| `--ssaa 1\|2` | CPU 超采样，默认 1。2 表示宽高各加倍后取四个样本的均值，整批视图都需支持 CPU；含超采样的单张画布最多 33,554,432 个样本 |
+| `--no-render` | 只生成网格，不渲染 PNG |
+| `--renderer auto\|cpu` | 静态预览后端，默认 `auto`；目前 `auto` 与 `cpu` 均使用纯 TypeScript CPU 渲染器 |
+| `--ssaa 1\|2` | CPU 超采样，默认 1。2 表示宽高各加倍后取四个样本的均值，对整批视图生效；含超采样的单张画布最多 33,554,432 个样本 |
 | `--no-title` | 隐藏静态预览标题 |
 | `--no-legend` | 静态预览不绘制底部材料图例 |
 | `--check` | 静态预览执行当前主模型检查，红框标错误、黄框标未知/警告，选区外不显示；不支持 watch/agent 或其他生成函数的视图 |
@@ -147,7 +146,7 @@ bun dist/cli/index.js preview demo-arch --param height=6 --name tall-arch
 | `--watch-path <目录>` | 额外监听共享源码目录，可重复；需要 `--watch` |
 | `--json` | 输出机器可读的渲染结果或指标 |
 
-组件参数（`--focus/--isolate/--hide`）只对返回 `Components` 的建筑有效。浏览器默认用已安装的 Chrome；用 `BROWSER_CHANNEL=msedge` 或 `chromium` 切换，或先 `bunx playwright install chromium`。`--agent` 和 `--watch` 仍使用浏览器，不接受 `--renderer` 或 `--ssaa`。
+组件参数（`--focus/--isolate/--hide`）只对返回 `Components` 的建筑有效。`--agent` 和 `--watch` 用于交互式 Three.js 预览，不接受 `--renderer`、`--ssaa` 或资源包纹理参数。
 
 常驻模式示例：`bun dist/cli/index.js preview demo-arch --watch --port 4100 --view-name front`。
 页面的机位下拉框可直接切换同一模型的声明机位和四个全景方向，不重新生成或下载网格。
@@ -158,7 +157,7 @@ WASD 前后左右移动，Q/E 升降，Shift 加速；速度滑块控制移动�
 “方块支持情况”展示当前区域实际出现的状态、数量和各环节结果，悬停查看具体原因，点击坐标定位示例方块。
 打开输出的 `http://127.0.0.1:4100/`，拖动旋转、右键平移、滚轮缩放。热更新保留当前机位，
 同一浏览器和端口刷新页面也会恢复机位；“重置机位”回到声明视图。按 Ctrl+C 停止服务。
-常驻页面使用浏览器可用的 WebGL 后端，不强制软件渲染；打开页面无需启动 Playwright，服务端截图会按需启动它。
+常驻页面使用浏览器的 WebGL 后端；服务端 `/screenshot` 直接在进程内用 CPU 光栅化器生成 PNG，不启动浏览器。
 
 默认递归监听该建筑目录内的 JS/TS/JSON。目录外的辅助代码需要 `--watch-path ./shared`。
 每次重新启动短生命周期的生成进程，确保辅助模块不会因 ESM 缓存而过期；**模型仍全量生成**，
@@ -191,13 +190,13 @@ Invoke-RestMethod http://127.0.0.1:4100/camera -Method Post `
   -Body '{"eye":[113,178,78],"target":[98,70,110]}' -ContentType 'application/json'
 
 # 截图：返回 PNG；可选 eye/target/ambient/exposure/curve/day/width/height，
-# eye 缺省用当前机位；构建未就绪返回 409。首次调用会按需启动无头浏览器。
+# eye 缺省用当前机位；构建未就绪返回 409。直接由服务端 CPU 渲染，不启动浏览器。
 Invoke-WebRequest "http://127.0.0.1:4100/screenshot?eye=113,178,78&target=98,70,110&day=0.15&width=1280&height=960" -OutFile shot.png
 ```
 
 agent 的完整闭环：改建筑源码 → 服务自动增量重建（耗时取决于模型与环境）→
 `POST /lighting` 调氛围（零重建）→ `POST /camera` 取景 → `GET /screenshot` 自查 → 再改。
-`/screenshot` 需要本机安装 Chrome（或 `BROWSER_CHANNEL` 指定通道）；仅运行服务与交互页面不会启动 Playwright。
+`/screenshot` 与服务端渲染不依赖 Playwright、Chrome 或图形环境；构建未就绪返回 409。
 
 ### 预览光照
 
@@ -226,10 +225,6 @@ Invoke-RestMethod http://127.0.0.1:4100/lighting -Method Post `
 - 静态 PNG 用 `--light --ambient/--exposure/--curve/--day` 定格参数（不带 `--light` 即关闭）。
 
 光照关闭时跳过光场计算；启用后首次构建计算完整光场。调亮度参数不重建网格，开关光照传播会触发重建。耗时随模型和运行环境变化；调整模型后可查看实时预览的 `/state`，其中记录光照和网格耗时。
-
-浏览器回归测试（先 `bun run build`，安装 Chrome）：
-`$env:BLOCKWRIGHT_LIVE_BROWSER_TEST='1'; node --conditions=bewright-src --import tsx --test tests/engine/live-preview-browser.test.ts`。
-可用 `BLOCKWRIGHT_BROWSER_CHANNEL` 指定另一个已安装的 Playwright 浏览器通道。
 
 ## `bewright export <building> --edition bedrock|java`
 
@@ -482,7 +477,7 @@ bun dist/cli/index.js clean --no-cache --no-tmp
 | `BLOCKWRIGHT_WORLDS_DIR` | Bedrock 存档根的兼容变量；专用变量优先 |
 | `BLOCKWRIGHT_JAVA_WORLDS_DIR` | Java `saves` 目录 |
 | `BLOCKWRIGHT_BEDROCK_WORLDS_DIR` | Bedrock `minecraftWorlds` 专用存档根 |
-| `BROWSER_CHANNEL` | `chrome` / `msedge` / `chromium` |
+| `BEWRIGHT_FONT` | 非 ASCII 标注使用的字体文件路径；省略时自动查找系统中文字体 |
 | `BLOCKWRIGHT_DEBUG` | 打印错误堆栈 |
 
 Windows PowerShell 下推荐直接用 `bun dist/cli/index.js ...`（或 Node.js 23.6+ 下的 `node dist/cli/index.js ...`）；需要调用全局启动器时可使用 `bewright`。

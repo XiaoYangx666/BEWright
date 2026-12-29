@@ -42,7 +42,7 @@ Invoke-RestMethod http://127.0.0.1:4100/state
 Invoke-WebRequest http://127.0.0.1:4100/screenshot -OutFile artifacts/agent-review.png
 ```
 
-修改后先确认 `/state` 构建成功、revision 已更新，再截取当前模型；错误时服务可能保留上次成功画面。外观、入口、室内和玩家高度路线分别观察。机位与光照参数见 [CLI 接口](cli.md#agent-模式与脚本接口)。截图首次启动无头浏览器，返回 409 表示构建未就绪。
+修改后先确认 `/state` 构建成功、revision 已更新，再截取当前模型；错误时服务可能保留上次成功画面。外观、入口、室内和玩家高度路线分别观察。机位与光照参数见 [CLI 接口](cli.md#agent-模式与脚本接口)。截图由服务端 CPU 渲染，无需浏览器；返回 409 表示构建未就绪。
 
 只改建筑文件会触发热更新；修改工具 `src/` 后重新 `bun run build` 并重启预览服务，不能仅靠 `--watch-path src` 保证使用新工具。结束后停止本次启动的服务。
 
@@ -84,8 +84,8 @@ Java 保留模型世界坐标，目标目录必须不存在；`import --edition 
 |---|---|
 | 找不到编译入口或工具行为仍旧 | `bun run build`，重新启动 CLI/预览 |
 | 找不到建筑或重复 id | `list --json`，检查 manifest 与内容根；多个内容根是合并发现 |
-| `spawn EPERM` | 区分 launcher、tsx/esbuild 或浏览器子进程受限；CLI 优先直接运行 `dist/cli/index.js`，测试仍可能需要可启动子进程的环境 |
-| 没有浏览器 | 静态预览可用 `--renderer cpu`，非 ASCII 标题和图例可用 `--no-title --no-legend` 隐藏。纹理和常驻模式截图仍需浏览器。`--no-render` 仅生成网格，不能当成视觉检查 |
+| `spawn EPERM` | 区分 launcher、tsx/esbuild 或子进程受限；CLI 优先直接运行 `dist/cli/index.js`，测试仍可能需要可启动子进程的环境 |
+| 没有浏览器或图形环境 | 静态预览和 `/screenshot` 均由 CPU 渲染，不需要 Playwright 或 Chrome；中文标注依赖系统字体或 `BEWRIGHT_FONT`。交互式 `--watch` 页面仍由用户浏览器打开。`--no-render` 仅生成网格，不能当成视觉检查 |
 | 修改后截图不变 | 查 `/state` 的 error/revision，再查监听目录；工具源码修改需重编并重启 |
 | 洋红占位或无法导出 | `blocks --name <name>` 或 `blocks --building <id> --report`，逐项看注册表、预览、碰撞及版本转换 |
 | 游戏正在运行、世界已存在 | 关闭对应游戏再写入，或选新的隔离目标；不自动使用 `--force` 或删除旧世界 |

@@ -95,7 +95,6 @@
     "es-module-lexer": "3.0.5",
     "fflate": "0.8.3",
     "nbtify": "2.2.0",
-    "playwright": "1.63.0",
     "prismarine-nbt": "2.8.0",
     "simplex-noise": "4.0.3",
     "three": "0.185.1"

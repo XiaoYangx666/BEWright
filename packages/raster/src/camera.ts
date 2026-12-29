@@ -78,6 +78,10 @@ export function createCamera(meshes: readonly RasterInput[], options: RasterOpti
           for (let i = 0; i < positions.length; i += 3) include(positions[i], positions[i + 1], positions[i + 2]);
         }
     }
+    for (const batch of options.textures ?? []) {
+      const positions = batch.positions;
+      for (let i = 0; i + 2 < positions.length; i += 3) include(positions[i]!, positions[i + 1]!, positions[i + 2]!);
+    }
     if (left <= rightEdge) {
       scale = height / (Math.max(top - bottom, (rightEdge - left) / aspect, 1) * 1.16);
       ox -= (left + rightEdge) * 0.5 * scale;
