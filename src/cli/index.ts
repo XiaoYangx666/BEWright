@@ -26,6 +26,12 @@ const COMMANDS: Record<string, CommandSpec> = {
   build: { load: () => import('./commands/build.js'), run: 'buildCommand', help: 'BUILD_HELP' },
   preview: { load: () => import('./commands/preview.js'), run: 'previewCommand', help: 'PREVIEW_HELP' },
   connect: { load: () => import('./commands/connect.js'), run: 'connectCommand', help: 'CONNECT_HELP' },
+  plan: { load: () => import('./commands/plan.js'), run: 'planCommand', help: 'PLAN_HELP' },
+  instances: { load: () => import('./commands/instance.js'), run: 'instancesCommand', help: 'INSTANCES_HELP' },
+  instance: { load: () => import('./commands/instance.js'), run: 'instanceCommand', help: 'INSTANCE_HELP' },
+  demolish: { load: () => import('./commands/instance.js'), run: 'demolishCommand', help: 'DEMOLISH_HELP' },
+  restore: { load: () => import('./commands/instance.js'), run: 'restoreCommand', help: 'RESTORE_HELP' },
+  clear: { load: () => import('./commands/instance.js'), run: 'clearCommand', help: 'CLEAR_HELP' },
   export: { load: () => import('./commands/export.js'), run: 'exportCommand', help: 'EXPORT_HELP' },
   import: { load: () => import('./commands/import.js'), run: 'importCommand', help: 'IMPORT_HELP' },
   target: { load: () => import('./commands/deployment.js'), run: 'targetCommand', help: 'TARGET_HELP' },
@@ -48,6 +54,12 @@ Usage: bewright <command> [options]
   build     generate, mesh and check one building (--export for structure files)
   preview   render a headless PNG of a building or component
   connect   start local /mc/ bridge for a Bedrock addon (BEWRIGHT_TOKEN required)
+  plan      generate locally and upload a BuildPlan/batches to the /mc/ bridge
+  instances list persistent construction instances on the /mc/ bridge
+  instance  show one construction instance (cells, snapshot, last operation)
+  demolish  safely demolish an instance's recorded cells
+  restore   restore an instance from its complete pre-write snapshot
+  clear     independently authorized box clear to air (requires --confirm)
   export    export to Bedrock .mcstructure or a Java Anvil world
   import    place a building or layout into a Bedrock world (or export Java)
   target    register a reusable Bedrock layout and save
@@ -87,6 +99,13 @@ export async function main(argv = process.argv.slice(2)) {
   const spec = COMMANDS[command];
   if (!spec) throw new UsageError(`Unknown command: ${command}. Run "bewright help" for usage.`);
   const module = await spec.load();
+  if (rest.length === 1 && (rest[0] === '--help' || rest[0] === '-h')) {
+    const help = module[spec.help];
+    if (typeof help === 'string') {
+      console.log(help);
+      return EXIT.ok;
+    }
+  }
   const handler = module[spec.run] as ((argv: string[]) => Promise<number | void>) | undefined;
   if (!handler) throw new UsageError(`Command "${command}" is missing its handler`);
   const code = await handler(rest);

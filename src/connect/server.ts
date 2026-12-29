@@ -2,6 +2,7 @@ import { timingSafeEqual } from 'node:crypto';
 import { createServer, type IncomingMessage, type Server as HttpServer, type ServerResponse } from 'node:http';
 import type { Duplex } from 'node:stream';
 import type { WebSocket as WsSocket, WebSocketServer as WsServer } from 'ws';
+import { parseBuildPlanBatch, parseBuildPlanManifest } from '@bewright/core';
 import {
   CONNECT_DEFAULT_HANDSHAKE_TIMEOUT_MS,
   CONNECT_DEFAULT_MAX_IN_FLIGHT,
@@ -134,6 +135,127 @@ function validateInspectParams(value: unknown): Record<string, unknown> {
       throw new ConnectError('INVALID', 'inspect min must be strictly less than max on every axis', 400);
   }
   return { dimension: 'overworld', min, max };
+}
+
+const BRIDGE_PLAN_LIMITS = {
+  maxBatches: 1024,
+  maxBatchBytes: 128 * 1024,
+  maxPlanBytes: 16 * 1024 * 1024,
+  maxPlanBlocks: 1_000_000,
+  maxPlanVolume: 16_000_000,
+} as const;
+
+function validatePlanManifest(value: unknown): unknown {
+  try {
+    parseBuildPlanManifest(value, BRIDGE_PLAN_LIMITS);
+  } catch (error) {
+    throw new ConnectError('INVALID', error instanceof Error ? error.message : 'Invalid build plan', 400);
+  }
+  return value;
+}
+
+function validatePlanBatch(value: unknown, id: string, index: number): unknown {
+  let batch;
+  try {
+    batch = parseBuildPlanBatch(value);
+  } catch (error) {
+    throw new ConnectError('INVALID', error instanceof Error ? error.message : 'Invalid build plan batch', 400);
+  }
+  if (batch.taskId !== id)
+    throw new ConnectError('INVALID', 'planBatch taskId does not match the URL id', 400);
+  if (batch.index !== index)
+    throw new ConnectError('INVALID', 'planBatch index does not match the URL index', 400);
+  return value;
+}
+
+function validatePlanRequest(value: unknown): { plan: unknown; snapshot?: boolean; confirmOverwrite?: boolean } {
+  if (isPlainObject(value) && Object.hasOwn(value, 'plan')) {
+    assertOnlyKeys(value, ['plan', 'snapshot', 'confirmOverwrite']);
+    if (value.snapshot !== undefined && typeof value.snapshot !== 'boolean')
+      throw new ConnectError('INVALID', 'plan.snapshot must be a boolean', 400);
+    if (value.confirmOverwrite !== undefined && typeof value.confirmOverwrite !== 'boolean')
+      throw new ConnectError('INVALID', 'plan.confirmOverwrite must be a boolean', 400);
+    return {
+      plan: validatePlanManifest(value.plan),
+      ...(value.snapshot === undefined ? {} : { snapshot: value.snapshot }),
+      ...(value.confirmOverwrite === undefined ? {} : { confirmOverwrite: value.confirmOverwrite }),
+    };
+  }
+  return { plan: validatePlanManifest(value) };
+}
+
+function validateIdSegment(value: string, label: string): string {
+  let id: string;
+  try {
+    id = decodeURIComponent(value);
+  } catch {
+    throw new ConnectError('INVALID', `Invalid ${label} encoding`, 400);
+  }
+  if (!id || id.length > 64 || !/^[A-Za-z0-9._:-]+$/.test(id))
+    throw new ConnectError('INVALID', `Invalid ${label}`, 400);
+  return id;
+}
+
+function validateBoxBody(value: unknown, label: string): { min: [number, number, number]; max: [number, number, number] } {
+  if (!isPlainObject(value)) throw new ConnectError('INVALID', `${label} must be {min,max}`, 400);
+  assertOnlyKeys(value, ['min', 'max']);
+  const min = validateCoordinateArray(value.min, `${label}.min`);
+  const max = validateCoordinateArray(value.max, `${label}.max`);
+  for (let axis = 0; axis < 3; axis++) {
+    if (min[axis]! >= max[axis]!)
+      throw new ConnectError('INVALID', `${label} must be nonempty on every axis`, 400);
+  }
+  return { min, max };
+}
+
+function validateOperationId(value: unknown, label: string): string | undefined {
+  if (value === undefined) return undefined;
+  if (typeof value !== 'string' || value.length === 0 || value.length > 64 || !/^[A-Za-z0-9._:-]+$/.test(value))
+    throw new ConnectError('INVALID', `${label} must be a valid id`, 400);
+  return value;
+}
+
+function validateDemolishBody(bod: unknown, id: string): Record<string, unknown> {
+  if (!isPlainObject(bod)) throw new ConnectError('INVALID', 'demolish body must be a JSON object', 400);
+  assertOnlyKeys(bod, ['replacement', 'operationId', 'forceClear', 'confirm']);
+  if (bod.forceClear !== undefined && typeof bod.forceClear !== 'boolean')
+    throw new ConnectError('INVALID', 'demolish.forceClear must be a boolean', 400);
+  if (bod.confirm !== undefined && typeof bod.confirm !== 'boolean')
+    throw new ConnectError('INVALID', 'demolish.confirm must be a boolean', 400);
+  const params: Record<string, unknown> = { id };
+  if (bod.replacement !== undefined) {
+    if (!isPlainObject(bod.replacement))
+      throw new ConnectError('INVALID', 'demolish.replacement must be a block state object', 400);
+    params.replacement = bod.replacement;
+  }
+  if (bod.forceClear !== undefined) params.forceClear = bod.forceClear;
+  if (bod.confirm !== undefined) params.confirm = bod.confirm;
+  const operationId = validateOperationId(bod.operationId, 'demolish.operationId');
+  if (operationId !== undefined) params.operationId = operationId;
+  return params;
+}
+
+function validateRestoreBody(bod: unknown, id: string): Record<string, unknown> {
+  if (!isPlainObject(bod)) throw new ConnectError('INVALID', 'restore body must be a JSON object', 400);
+  assertOnlyKeys(bod, ['operationId']);
+  const params: Record<string, unknown> = { id };
+  const operationId = validateOperationId(bod.operationId, 'restore.operationId');
+  if (operationId !== undefined) params.operationId = operationId;
+  return params;
+}
+
+function validateClearBody(bod: unknown): Record<string, unknown> {
+  if (!isPlainObject(bod)) throw new ConnectError('INVALID', 'clear body must be a JSON object', 400);
+  assertOnlyKeys(bod, ['box', 'confirm', 'operationId']);
+  const box = validateBoxBody(bod.box, 'clear.box');
+  if (bod.confirm !== undefined && typeof bod.confirm !== 'boolean')
+    throw new ConnectError('INVALID', 'clear.confirm must be a boolean', 400);
+  const operationId = validateOperationId(bod.operationId, 'clear.operationId');
+  return {
+    box,
+    ...(bod.confirm === undefined ? {} : { confirm: bod.confirm }),
+    ...(operationId === undefined ? {} : { operationId }),
+  };
 }
 
 function validateBuildParams(value: unknown): Record<string, unknown> {
@@ -687,6 +809,97 @@ export function createConnectController(options: ConnectOptions = {}): ConnectCo
       const socket = activeSocket && ready ? activeSocket : undefined;
       const params = validateBuildParams(await readJsonBody(request, maxBodyBytes));
       sendJson(response, 200, await forward('build', params, response, socket ?? null));
+      return;
+    }
+    if (pathname === '/mc/plans') {
+      if (method !== 'POST') throw methodNotAllowed();
+      const socket = activeSocket && ready ? activeSocket : undefined;
+      const planRequest = validatePlanRequest(await readJsonBody(request, maxBodyBytes));
+      sendJson(response, 200, await forward('plan', planRequest, response, socket ?? null));
+      return;
+    }
+    if (pathname === '/mc/instances') {
+      if (method !== 'GET') throw methodNotAllowed();
+      sendJson(response, 200, await forward('instances', {}, response));
+      return;
+    }
+    const demolishMatch = /^\/mc\/instances\/([^/]+)\/demolish$/.exec(pathname);
+    if (demolishMatch) {
+      if (method !== 'POST') throw methodNotAllowed();
+      const socket = activeSocket && ready ? activeSocket : undefined;
+      const id = validateIdSegment(demolishMatch[1]!, 'instance id');
+      const params = validateDemolishBody(await readJsonBody(request, maxBodyBytes), id);
+      sendJson(response, 200, await forward('demolish', params, response, socket ?? null));
+      return;
+    }
+    const restoreMatch = /^\/mc\/instances\/([^/]+)\/restore$/.exec(pathname);
+    if (restoreMatch) {
+      if (method !== 'POST') throw methodNotAllowed();
+      const socket = activeSocket && ready ? activeSocket : undefined;
+      const id = validateIdSegment(restoreMatch[1]!, 'instance id');
+      const params = validateRestoreBody(await readJsonBody(request, maxBodyBytes), id);
+      sendJson(response, 200, await forward('restore', params, response, socket ?? null));
+      return;
+    }
+    const instanceMatch = /^\/mc\/instances\/([^/]+)$/.exec(pathname);
+    if (instanceMatch) {
+      if (method !== 'GET') throw methodNotAllowed();
+      const id = validateIdSegment(instanceMatch[1]!, 'instance id');
+      sendJson(response, 200, await forward('instance', { id }, response));
+      return;
+    }
+    if (pathname === '/mc/clear') {
+      if (method !== 'POST') throw methodNotAllowed();
+      const socket = activeSocket && ready ? activeSocket : undefined;
+      const params = validateClearBody(await readJsonBody(request, maxBodyBytes));
+      sendJson(response, 200, await forward('clear', params, response, socket ?? null));
+      return;
+    }
+    const operationMatch = /^\/mc\/operations\/([^/]+)$/.exec(pathname);
+    if (operationMatch) {
+      const id = validateIdSegment(operationMatch[1]!, 'operation id');
+      if (method === 'GET') {
+        sendJson(response, 200, await forward('operation', { id }, response));
+        return;
+      }
+      if (method === 'DELETE') {
+        sendJson(response, 200, await forward('cancelOperation', { id }, response));
+        return;
+      }
+      throw methodNotAllowed();
+    }
+    const planBatchMatch = /^\/mc\/plans\/([^/]+)\/batches\/([^/]+)$/.exec(pathname);
+    if (planBatchMatch) {
+      if (method !== 'POST') throw methodNotAllowed();
+      const socket = activeSocket && ready ? activeSocket : undefined;
+      let id: string;
+      try {
+        id = decodeURIComponent(planBatchMatch[1]!);
+      } catch {
+        throw new ConnectError('INVALID', 'Invalid plan id encoding', 400);
+      }
+      if (!id || id.length > 64 || !/^[A-Za-z0-9._:-]+$/.test(id))
+        throw new ConnectError('INVALID', 'Invalid plan id', 400);
+      if (!/^\d+$/.test(planBatchMatch[2]!))
+        throw new ConnectError('INVALID', 'Plan batch index must be a non-negative integer', 400);
+      const index = Number(planBatchMatch[2]);
+      if (!Number.isSafeInteger(index))
+        throw new ConnectError('INVALID', 'Plan batch index must be a non-negative integer', 400);
+      const batch = validatePlanBatch(await readJsonBody(request, maxBodyBytes), id, index);
+      sendJson(response, 200, await forward('planBatch', { id, index, batch }, response, socket ?? null));
+      return;
+    }
+    const planJobMatch = /^\/mc\/plans\/([^/]+)$/.exec(pathname);
+    if (planJobMatch) {
+      if (method !== 'GET') throw methodNotAllowed();
+      let id: string;
+      try {
+        id = decodeURIComponent(planJobMatch[1]!);
+      } catch {
+        throw new ConnectError('INVALID', 'Invalid plan id encoding', 400);
+      }
+      if (!id) throw new ConnectError('INVALID', 'Plan id must not be empty', 400);
+      sendJson(response, 200, await forward('job', { id }, response));
       return;
     }
     const jobMatch = /^\/mc\/jobs\/([^/]+)$/.exec(pathname);

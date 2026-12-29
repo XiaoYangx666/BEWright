@@ -253,10 +253,69 @@ BEWRIGHT_TOKEN='...' bun dist/cli/index.js preview demo-arch --agent --connect -
 | `GET /mc/players` | `players` | `{}` | 无 |
 | `POST /mc/inspect` | `inspect` | 请求体 JSON | `{dimension:'overworld',min:[x,y,z],max:[x,y,z]}` |
 | `POST /mc/build` | `build` | 请求体 JSON | `{id:string,program:string,origin:{x,y,z},dimension:'overworld',params?:Record<string,number>}` |
+| `POST /mc/plans` | `plan` | 请求体 JSON | `BuildPlan` 清单或 `{plan, snapshot?, confirmOverwrite?}`（见 [BuildPlan](build-plan.md)） |
+| `POST /mc/plans/:id/batches/:index` | `planBatch` | 请求体 JSON | 批次 JSON（`taskId`/`index` 匹配 URL） |
+| `GET /mc/plans/:id` | `job` | `{id}` | 无 |
 | `GET /mc/jobs/:id` | `job` | `{id}` | 无 |
 | `DELETE /mc/jobs/:id` | `cancel` | `{id}` | 无 |
+| `GET /mc/instances` | `instances` | `{}` | 无 |
+| `GET /mc/instances/:id` | `instance` | `{id}` | 无 |
+| `POST /mc/instances/:id/demolish` | `demolish` | `{id,replacement?,forceClear?,confirm?,operationId?}` | JSON `{replacement?, forceClear?, confirm?, operationId?}` |
+| `POST /mc/instances/:id/restore` | `restore` | `{id,operationId?}` | JSON `{operationId?}` |
+| `POST /mc/clear` | `clear` | `{box,confirm,operationId?}` | `{box:{min,max},confirm:true,operationId?}` |
+| `GET /mc/operations/:id` | `operation` | `{id}` | 无 |
+| `DELETE /mc/operations/:id` | `cancelOperation` | `{id}` | 无 |
 
 `/mc/*` 之外不接管任何预览路径；连接桥本身不连接 `server-net`，网络访问只存在于本机回环端口。
+
+## `bewright plan <building>`
+
+在本地用 Bun 执行建筑源码生成模型，经 `compileBuildPlan` 编译为版本化 `BuildPlan` 与放置计划批次；`--dry-run` 只编译，否则通过本机 `/mc/` 连接桥上传（只传清单与批次，不传 TS/JS 源码）。完整契约、策略与校验见[BuildPlan 与在线施工计划](build-plan.md)。
+
+```sh
+bun dist/cli/index.js plan my-building --origin 10,64,20 --param height=4 --output out/plan --dry-run
+BEWRIGHT_TOKEN='...' bun dist/cli/index.js plan my-building --origin 10,64,20 --task-id my-task-1 --port 4100
+```
+
+| 选项 | 说明 |
+|---|---|
+| `--origin x,y,z` | 模型局部 `[0,0,0]` 的世界落点（必填） |
+| `--param k=v` | 建筑参数（可重复） |
+| `--task-id ID` | 固定任务 ID；缺省随机 UUID，上传前打印 |
+| `--seed N` | 记录的计划种子，默认 0 |
+| `--verification MODE` | `full`（默认）/`sample`/`auto`/`none`；服务端可要求更严格，不低于服务端配置 |
+| `--block-policy JSON` | 声明式方块策略元数据，默认 `{"preset":"default"}`；实际写入按 Addon 配置策略 |
+| `--url URL` / `--port N` | 连接桥地址，默认 `http://127.0.0.1:4100/mc` |
+| `--batch-bytes N` | 单批 canonical JSON 字节预算，默认 90000；超限自动拆区域 |
+| `--snapshot` | 请求写入前捕获完整施工前快照，供之后 `restore` 使用 |
+| `--overwrite` | 显式确认覆盖冲突实例；仍需服务端 `overwrite` 权限，默认关闭 |
+| `--wait-ms N` | 上传后按原任务 ID 轮询上限，默认 30000；`0` 不轮询 |
+| `--output DIR` | 同时写出 `plan.json` 与 `batch-NNNN.json` |
+| `--dry-run` | 只本地编译和写出，不访问连接桥 |
+| `--json` | 输出机器可读结果 |
+| `--content DIR` | 额外建筑发现根（可重复） |
+
+上传需要 `BEWRIGHT_TOKEN`。超时/断线只查询原任务 `GET /mc/jobs/:id`，不会自动换 ID 重发。退出码：完成 `done` 为 0，失败/取消/等待超时为 1，用法或配置错误为 2。
+
+## `bewright instances` / `instance` / `demolish` / `restore` / `clear`
+
+实例管理命令通过已鉴权 `/mc/` 连接桥操作在线计划写入后保存的实例记录；完整语义与安全规则见[Addon 实例管理核心](addon-instances.md)。
+
+```sh
+bun dist/cli/index.js instances --port 4100 --json
+bun dist/cli/index.js instance <taskId> --port 4100 --json
+BEWRIGHT_TOKEN='...' bun dist/cli/index.js demolish <taskId> --port 4100 --wait-ms 30000
+BEWRIGHT_TOKEN='...' bun dist/cli/index.js demolish <taskId> --force-clear --confirm --port 4100 --wait-ms 60000
+BEWRIGHT_TOKEN='...' bun dist/cli/index.js restore <taskId> --port 4100 --wait-ms 30000
+BEWRIGHT_TOKEN='...' bun dist/cli/index.js clear --min 0,0,0 --max 16,8,16 --confirm --port 4100
+```
+
+- `instances` 列出实例摘要；`instance <id>` 显示记录格数、快照状态与停止原因。
+- `demolish <id>` 默认仅移除该实例实际记录且当前状态匹配的格；玩家修改、归属未确认/未知、快照证明施工前已有同种方块及保护区格会跳过并在结果 `skippedByReason` 报告。`--replacement JSON` 可替换为其他方块状态（默认显式空气），`--operation-id ID` 固定操作 ID（同 id+同请求幂等）。
+- `demolish <id> --force-clear --confirm` 是显式 opt-in 整盒强拆：使用实例实际写入的半开 `bounds`，按 16×16 区块列分块（单块 ≤32,768 格、缓存 air permutation）调用原生 `fillBlocks`，不逐格读取/验证；**会删除包围盒内全部方块，包括不属于该实例的额外内容，且不可恢复**，CLI 会先在 stderr 输出警告。需要服务端独立 `clear` 权限（不是 demolish 权限的替代）、`--confirm`，不能与 `--replacement` 同用；服务端拒绝越界/保护区/体积超限/活动任务/其他实例冲突。成功终态 `result={kind:'force-clear',mode:'force-clear',box,totalCells,writtenCells,fillCalls,ticks,status:'demolished',remainingCells:0,readCells:0,verifiedCells:0,warning}`，实例状态变为 `demolished`、记录清空；取消/失败恢复原状态并保留归属，仍释放租约。
+- `restore <id>` 要求实例存在完整 `snapshot.state='complete'` 且不含无法还原的特殊数据；无快照或不完整在创建操作前拒绝。恢复逐格比对当前状态，跳过冲突并报告。
+- `clear` 是独立授权快速清场：不依赖实例或快照、不恢复原状，按 16×16 区块列/单块 ≤32,768 格分块原生写显式空气（不逐格读取/验证，默认每 tick 最多 32,768 格）；必须在 Addon 服务端单独开启 `clear` 权限，并在命令行传 `--confirm`（请求体 `confirm: true`）。`--min`/`--max` 为半开范围且必须在 `bewrightBounds`/`heightRange` 内、不触碰保护盒、不与任何实例/活动任务重叠；体积受 `maxClearCells` 限制；相同 `operationId`+相同请求幂等，重复清同一 box 空气幂等。
+- 操作默认等待终态（`--wait-ms N`，默认 30000；`0` 只提交不轮询），`--poll-ms N` 控制轮询间隔；超时只查询原操作 `GET /mc/operations/<id>`，不会重复提交。退出码：`done` 为 0，`failed`/`cancelled`/等待超时为 1，用法或配置错误为 2；失败终态在结果中给出 `error.code/message` 与 `partial` 信息。
 
 ## `bewright export <building> --edition bedrock|java`
 
