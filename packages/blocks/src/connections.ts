@@ -57,23 +57,26 @@ export function wallConnectionsAt(structure: Pick<Structure, 'get'>, x: number, 
  * the Java exporter). Idempotent; returns the number of changed walls.
  */
 export function applyBedrockWallConnections(structure: Structure, region: Box): number {
-  const walls: [number, number, number][] = [];
-  structure.forEach((x, y, z, id) => {
-    if (isWallBlock(structure.palette[id]!.name)) walls.push([x, y, z]);
-  }, region);
+  const walls = structure.palette.map((state) => (state && isWallBlock(state.name) ? new Uint16Array(16) : null));
+  if (!walls.some(Boolean)) return 0;
+  // Only state properties change. Neighbour names (and therefore connectivity)
+  // remain stable, so a second pass and a list of every wall are unnecessary.
   let changed = 0;
-  for (const [x, y, z] of walls) {
-    const state = structure.get(x, y, z)!;
+  structure.forEach((x, y, z, id) => {
+    const variants = walls[id];
+    if (!variants) return;
     const connections = wallConnectionsAt(structure, x, y, z);
-    const states: Record<string, string | number | boolean> = { ...state.states };
-    for (const side of connectionSides) states[`wall_connection_type_${side}`] = connections[side] ? 'short' : 'none';
-    states.wall_post_bit = connections.post;
-    const unchanged =
-      Object.keys(states).length === Object.keys(state.states).length &&
-      Object.entries(states).every(([key, value]) => state.states[key] === value);
-    if (unchanged) continue;
-    structure.set(x, y, z, block(state.name, states));
+    const mask = +connections.north | (+connections.east << 1) | (+connections.south << 2) | (+connections.west << 3);
+    if (!variants[mask]) {
+      const state = structure.palette[id]!;
+      const states: Record<string, string | number | boolean> = { ...state.states };
+      for (const side of connectionSides) states[`wall_connection_type_${side}`] = connections[side] ? 'short' : 'none';
+      states.wall_post_bit = connections.post;
+      variants[mask] = structure.intern(block(state.name, states));
+    }
+    if (variants[mask] === id) return;
+    structure.setId(x, y, z, variants[mask]);
     changed++;
-  }
+  }, region);
   return changed;
 }

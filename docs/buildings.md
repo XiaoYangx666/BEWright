@@ -99,6 +99,17 @@ export default defineBuilding({
 使用 [`createScene`](authoring-guide.md) 时返回 `scene.world` 即可。框架自动执行场景中注册的构件检查与额外断言，
 即使建筑省略 `check()`，这部分检查仍会运行。建筑自有 `check()` 用于补充自己的场景规则。
 
+### 大型构件的平移与裁剪
+
+已有局部模型时，可以在复制到目标图层时直接平移并裁剪，省去中间的 `Structure`：
+
+```ts
+const model = new Components();
+model.replace('stage', stage, { offset: [32, 4, -16], clip: bounds });
+```
+
+`offset` 是整数平移量；`clip` 是**目标坐标系**下的半开区间，省略时不裁剪。图层保留独立快照，后续修改 `stage` 不会改变 `model`。再次替换同一 ID 保持原优先级，显式空气覆盖下层，VOID 留空。若不需要图层选择与替换，直接调用 `world.paste(stage, [32, 4, -16], bounds)` 可省去图层快照。
+
 ### 参数 `params`
 
 ```ts

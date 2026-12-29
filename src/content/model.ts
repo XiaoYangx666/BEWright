@@ -16,7 +16,7 @@ export function prepareModel(
   options: { connections: 'bedrock' | 'preserve'; detached?: boolean },
 ): Structure {
   assertBox(region);
-  const prepared = options.detached ? Structure.fromSnapshot(world.snapshot()) : world;
+  const prepared = options.detached ? world.clone() : world;
   if (options.connections === 'bedrock') applyBedrockWallConnections(prepared, region);
   return prepared;
 }

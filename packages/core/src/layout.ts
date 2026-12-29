@@ -1,4 +1,4 @@
-import { AIR, Structure, type Box, type State, type Vec3 } from './structure.js';
+import { AIR, CHUNK, Structure, type Box, type State, type Vec3 } from './structure.js';
 
 export type LayoutConflict = 'overwrite' | 'keep' | 'error';
 
@@ -25,6 +25,40 @@ export function orderLayoutLayers<T extends Pick<LayoutLayer, 'priority'>>(
   return [...layers].sort((a, b) => (conflict === 'keep' ? priority(b) - priority(a) : priority(a) - priority(b)));
 }
 
+/** Owner zero means untouched. Store layer indices rather than a string key per voxel. */
+function layoutOwners(layers: readonly LayoutLayer[]) {
+  const names = layers.map((layer) => layer.id);
+  const BufferType = names.length <= 255 ? Uint8Array : names.length <= 65535 ? Uint16Array : Uint32Array;
+  const chunks = new Map<string, Uint8Array | Uint16Array | Uint32Array>();
+  let ox = NaN,
+    oy = NaN,
+    oz = NaN;
+  let key = '';
+  let cells: Uint8Array | Uint16Array | Uint32Array | undefined;
+  function index(x: number, y: number, z: number) {
+    if (!(x >= ox && x < ox + CHUNK && y >= oy && y < oy + CHUNK && z >= oz && z < oz + CHUNK)) {
+      ox = Math.floor(x / CHUNK) * CHUNK;
+      oy = Math.floor(y / CHUNK) * CHUNK;
+      oz = Math.floor(z / CHUNK) * CHUNK;
+      key = `${ox},${oy},${oz}`;
+      cells = chunks.get(key);
+    }
+    return ((x - ox) * CHUNK + (y - oy)) * CHUNK + (z - oz);
+  }
+  return {
+    set(x: number, y: number, z: number, layer: number) {
+      const i = index(x, y, z);
+      if (!cells) chunks.set(key, (cells = new BufferType(CHUNK ** 3)));
+      cells[i] = layer + 1;
+    },
+    get(x: number, y: number, z: number) {
+      if (!Number.isSafeInteger(x) || !Number.isSafeInteger(y) || !Number.isSafeInteger(z)) return null;
+      const i = index(x, y, z);
+      return cells && cells[i] ? names[cells[i] - 1] : null;
+    },
+  };
+}
+
 /** Merge already-positioned sparse layers without imposing any world or file format limits. */
 export function composeLayout(layers: readonly LayoutLayer[], options: LayoutOptions = {}) {
   const { conflict = 'overwrite', skipAir } = options;
@@ -37,12 +71,13 @@ export function composeLayout(layers: readonly LayoutLayer[], options: LayoutOpt
     ids.add(id);
   }
   const world = new Structure(options.meshVersions ?? true);
-  const owners = options.trackOwnership !== false || conflict === 'error' ? new Map<string, string>() : null;
+  const ordered = orderLayoutLayers(layers, conflict);
+  const owners = options.trackOwnership !== false || conflict === 'error' ? layoutOwners(ordered) : null;
   const min: Vec3 = [Infinity, Infinity, Infinity];
   const max: Vec3 = [-Infinity, -Infinity, -Infinity];
   let cells = 0;
   let explicitAir = 0;
-  const results = orderLayoutLayers(layers, conflict).map((layer) => {
+  const results = ordered.map((layer, layerIndex) => {
     let placed = 0;
     let overlaps = 0;
     let skipped = 0;
@@ -53,7 +88,7 @@ export function composeLayout(layers: readonly LayoutLayer[], options: LayoutOpt
       if (previous) {
         overlaps++;
         if (conflict === 'error') {
-          const owner = owners?.get(`${x},${y},${z}`);
+          const owner = owners?.get(x, y, z);
           throw new Error(
             `Placement "${layer.id}" conflicts with "${owner}" at ${x},${y},${z} (layout.conflict="error")`,
           );
@@ -74,7 +109,7 @@ export function composeLayout(layers: readonly LayoutLayer[], options: LayoutOpt
       }
       if (air) explicitAir++;
       world.set(x, y, z, state);
-      owners?.set(`${x},${y},${z}`, layer.id);
+      owners?.set(x, y, z, layerIndex);
       placed++;
     });
     return { id: layer.id, cells: placed, overlaps, skipped };
@@ -86,6 +121,6 @@ export function composeLayout(layers: readonly LayoutLayer[], options: LayoutOpt
     layers: results,
     cells,
     explicitAir,
-    ownerAt: (x: number, y: number, z: number) => owners?.get(`${x},${y},${z}`) ?? null,
+    ownerAt: (x: number, y: number, z: number) => owners?.get(x, y, z) ?? null,
   };
 }

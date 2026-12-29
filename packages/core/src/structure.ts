@@ -33,7 +33,7 @@ export class Structure {
   private readonly columnChunks = new Map<string, Set<number>>();
   private readonly ids = new Map<string, number>();
   /** Identity fast path: frozen states (the minecraftBlock cache) are immutable, so identical references always share a palette ID. */
-  private readonly frozenIds = new Map<State, number>();
+  private readonly frozenIds = new WeakMap<State, number>();
   readonly meshVersions = new Map<string, number>();
   /**
    * One-chunk memo for the numeric lookup path. Import-scale models touch
@@ -46,6 +46,7 @@ export class Structure {
   private cacheCz = NaN;
   private cacheKey = '';
   private cacheChunk: Chunk | undefined;
+  private readonly neighborKeys: string[] = [];
   revision = 0;
   /**
    * Highest Y of any explicitly written cell, including explicit air.
@@ -65,6 +66,7 @@ export class Structure {
     this.cacheCz = NaN;
     this.cacheKey = '';
     this.cacheChunk = undefined;
+    this.neighborKeys.length = 0;
   }
 
   private chunkAt(cx: number, cy: number, cz: number): Chunk | undefined {
@@ -73,6 +75,7 @@ export class Structure {
     this.cacheCy = cy;
     this.cacheCz = cz;
     this.cacheKey = `${cx},${cy},${cz}`;
+    this.neighborKeys.length = 0;
     this.cacheChunk = this.chunks.get(this.cacheKey);
     return this.cacheChunk;
   }
@@ -87,18 +90,28 @@ export class Structure {
     };
   }
   static fromSnapshot(snapshot: StructureSnapshot): Structure {
+    return Structure.restore(snapshot, false);
+  }
+  /** Detached copy without a second set of temporary cell buffers. */
+  clone(): Structure {
+    return Structure.restore(this.snapshot(), true, this.trackMeshVersions);
+  }
+  private static restore(snapshot: StructureSnapshot, owned: boolean, trackMeshVersions = true): Structure {
     if (snapshot.palette[0] !== null || !Number.isSafeInteger(snapshot.revision))
       throw new Error('Invalid structure snapshot');
-    const world = new Structure();
+    const world = new Structure(trackMeshVersions);
     for (let id = 1; id < snapshot.palette.length; id++) {
       const state = snapshot.palette[id];
       if (!state || world.intern(state) !== id) throw new Error('Invalid structure snapshot palette');
     }
     for (const [key, origin, cells] of snapshot.chunks) {
-      if (cells.length !== CHUNK ** 3 || origin.some((value) => !Number.isSafeInteger(value) || value % CHUNK !== 0) ||
-        key !== origin.map((value) => value / CHUNK).join(','))
+      if (
+        cells.length !== CHUNK ** 3 ||
+        origin.some((value) => !Number.isSafeInteger(value) || value % CHUNK !== 0) ||
+        key !== origin.map((value) => value / CHUNK).join(',')
+      )
         throw new Error('Invalid structure snapshot chunk');
-      world.chunks.set(key, { origin: [...origin], cells: cells.slice() });
+      world.chunks.set(key, { origin: [...origin], cells: owned ? cells : cells.slice() });
       const column = `${origin[0] / CHUNK},${origin[2] / CHUNK}`;
       const levels = world.columnChunks.get(column);
       if (levels) levels.add(origin[1] / CHUNK);
@@ -137,25 +150,20 @@ export class Structure {
   }
   setId(x: number, y: number, z: number, id: number) {
     if (
-      !Number.isSafeInteger(x) || !Number.isSafeInteger(y) || !Number.isSafeInteger(z) ||
-      !Number.isInteger(id) || id < 0 || id >= this.palette.length
+      !Number.isSafeInteger(x) ||
+      !Number.isSafeInteger(y) ||
+      !Number.isSafeInteger(z) ||
+      !Number.isInteger(id) ||
+      id < 0 ||
+      id >= this.palette.length
     )
       throw new Error('Invalid coordinate or palette ID');
     if (y > this.ceiling) this.ceiling = y;
     const cx = Math.floor(x / CHUNK),
       cy = Math.floor(y / CHUNK),
       cz = Math.floor(z / CHUNK);
-    let chunk = this.chunkAt(cx, cy, cz);
-    if (!chunk) {
-      if (id === VOID) return;
-      chunk = { origin: [cx * CHUNK, cy * CHUNK, cz * CHUNK], cells: new Uint16Array(CHUNK ** 3) };
-      this.chunks.set(this.cacheKey, chunk);
-      this.cacheChunk = chunk;
-      const column = `${cx},${cz}`;
-      const levels = this.columnChunks.get(column);
-      if (levels) levels.add(cy);
-      else this.columnChunks.set(column, new Set([cy]));
-    }
+    const chunk = this.writableChunk(cx, cy, cz, id);
+    if (!chunk) return;
     const lx = x - chunk.origin[0],
       ly = y - chunk.origin[1],
       lz = z - chunk.origin[2];
@@ -166,16 +174,28 @@ export class Structure {
       if (this.trackMeshVersions) this.touchMeshVersions(cx, cy, cz, lx, ly, lz);
     }
   }
+  private writableChunk(cx: number, cy: number, cz: number, id: number) {
+    const existing = this.chunkAt(cx, cy, cz);
+    if (existing || id === VOID) return existing;
+    const chunk: Chunk = { origin: [cx * CHUNK, cy * CHUNK, cz * CHUNK], cells: new Uint16Array(CHUNK ** 3) };
+    this.chunks.set(this.cacheKey, chunk);
+    this.cacheChunk = chunk;
+    const column = `${cx},${cz}`;
+    const levels = this.columnChunks.get(column);
+    if (levels) levels.add(cy);
+    else this.columnChunks.set(column, new Set([cy]));
+    return chunk;
+  }
   /** Mark the chunk and its 6-neighbours as remeshable. */
   private touchMeshVersions(cx: number, cy: number, cz: number, lx: number, ly: number, lz: number) {
-    const key = this.cacheKey;
-    this.meshVersions.set(key, this.revision);
-    if (lx === 0) this.meshVersions.set(`${cx - 1},${cy},${cz}`, this.revision);
-    else if (lx === CHUNK - 1) this.meshVersions.set(`${cx + 1},${cy},${cz}`, this.revision);
-    if (ly === 0) this.meshVersions.set(`${cx},${cy - 1},${cz}`, this.revision);
-    else if (ly === CHUNK - 1) this.meshVersions.set(`${cx},${cy + 1},${cz}`, this.revision);
-    if (lz === 0) this.meshVersions.set(`${cx},${cy},${cz - 1}`, this.revision);
-    else if (lz === CHUNK - 1) this.meshVersions.set(`${cx},${cy},${cz + 1}`, this.revision);
+    const keys = this.neighborKeys;
+    this.meshVersions.set(this.cacheKey, this.revision);
+    if (lx === 0) this.meshVersions.set((keys[0] ??= `${cx - 1},${cy},${cz}`), this.revision);
+    else if (lx === CHUNK - 1) this.meshVersions.set((keys[1] ??= `${cx + 1},${cy},${cz}`), this.revision);
+    if (ly === 0) this.meshVersions.set((keys[2] ??= `${cx},${cy - 1},${cz}`), this.revision);
+    else if (ly === CHUNK - 1) this.meshVersions.set((keys[3] ??= `${cx},${cy + 1},${cz}`), this.revision);
+    if (lz === 0) this.meshVersions.set((keys[4] ??= `${cx},${cy},${cz - 1}`), this.revision);
+    else if (lz === CHUNK - 1) this.meshVersions.set((keys[5] ??= `${cx},${cy},${cz + 1}`), this.revision);
   }
   getId(x: number, y: number, z: number): number {
     const cx = Math.floor(x / CHUNK),
@@ -201,70 +221,96 @@ export class Structure {
   fill(box: Box, state: State | null) {
     assertBox(box);
     const id = state === null ? VOID : this.intern(state);
-    if (box.max[0] === box.min[0] + 1 && box.max[2] === box.min[2] + 1) {
-      this.fillColumn(box.min[0], box.min[1], box.max[1], box.min[2], id);
-      return;
+    this.ceiling = Math.max(this.ceiling, box.max[1] - 1);
+    const vertical = box.max[2] === box.min[2] + 1;
+    for (let x = box.min[0]; x < box.max[0]; x++) {
+      if (vertical) this.fillRun(x, box.min[1], box.min[2], box.max[1], id, true);
+      else for (let y = box.min[1]; y < box.max[1]; y++) this.fillRun(x, y, box.min[2], box.max[2], id, false);
     }
-    for (let x = box.min[0]; x < box.max[0]; x++)
-      for (let y = box.min[1]; y < box.max[1]; y++)
-        for (let z = box.min[2]; z < box.max[2]; z++) this.setId(x, y, z, id);
   }
-  /** Same writes as setId(), with the X/Z chunk lookup shared by a vertical run. */
-  private fillColumn(x: number, y0: number, y1: number, z: number, id: number) {
-    this.ceiling = Math.max(this.ceiling, y1 - 1);
+  /** A monotone Y or Z run touches its end faces only at its endpoints.
+   * Publishing the first and last actual change per chunk preserves both the
+   * insertion order and the exact final revision of each neighbour. */
+  private fillRun(x: number, y: number, z: number, end: number, id: number, vertical: boolean) {
     const cx = Math.floor(x / CHUNK),
-      cz = Math.floor(z / CHUNK),
-      lx = x - cx * CHUNK,
-      lz = z - cz * CHUNK;
-    let activeCy = Infinity;
-    let key = '';
-    let chunk: Chunk | undefined;
-    for (let y = y0; y < y1; y++) {
-      const cy = Math.floor(y / CHUNK);
-      if (cy !== activeCy) {
-        activeCy = cy;
-        key = `${cx},${cy},${cz}`;
-        chunk = this.chunks.get(key);
-        if (!chunk && id !== VOID) {
-          chunk = { origin: [cx * CHUNK, cy * CHUNK, cz * CHUNK], cells: new Uint16Array(CHUNK ** 3) };
-          this.chunks.set(key, chunk);
-          const column = `${cx},${cz}`;
-          const levels = this.columnChunks.get(column);
-          if (levels) levels.add(cy);
-          else this.columnChunks.set(column, new Set([cy]));
+      lx = x - cx * CHUNK;
+    const stride = vertical ? CHUNK : 1;
+    while ((vertical ? y : z) < end) {
+      const cy = Math.floor(y / CHUNK),
+        cz = Math.floor(z / CHUNK);
+      const ly = y - cy * CHUNK,
+        lz = z - cz * CHUNK;
+      const length = Math.min(end - (vertical ? y : z), CHUNK - (vertical ? ly : lz));
+      const chunk = this.writableChunk(cx, cy, cz, id);
+      if (chunk) {
+        const cells = chunk.cells;
+        let index = (lx * CHUNK + ly) * CHUNK + lz;
+        let first = -1,
+          last = -1;
+        for (let i = 0; i < length; i++, index += stride) {
+          if (cells[index] === id) continue;
+          cells[index] = id;
+          this.revision++;
+          if (first < 0) {
+            first = i;
+            if (this.trackMeshVersions)
+              this.touchMeshVersions(cx, cy, cz, lx, vertical ? ly + i : ly, vertical ? lz : lz + i);
+          }
+          last = i;
         }
-        this.cacheCx = cx;
-        this.cacheCy = cy;
-        this.cacheCz = cz;
-        this.cacheKey = key;
-        this.cacheChunk = chunk;
+        if (this.trackMeshVersions && last > first)
+          this.touchMeshVersions(cx, cy, cz, lx, vertical ? ly + last : ly, vertical ? lz : lz + last);
       }
-      if (!chunk) continue;
-      const ly = y - cy * CHUNK;
-      const index = (lx * CHUNK + ly) * CHUNK + lz;
-      if (chunk.cells[index] === id) continue;
-      chunk.cells[index] = id;
-      this.revision++;
-      if (this.trackMeshVersions) this.touchMeshVersions(cx, cy, cz, lx, ly, lz);
+      if (vertical) y += length;
+      else z += length;
     }
   }
   /** Conditional paint. Select against the original region before writing, so predicates cannot see partial edits. */
   fillWhere(box: Box, state: State | null, accepts: (existing: State | null, position: Vec3) => boolean): number {
     assertBox(box);
-    const selected: Vec3[] = [];
+    // One bit per accepted position, allocated a page at a time only when used.
+    const pages = new Map<number, Uint32Array>();
+    let offset = 0,
+      count = 0;
     for (let x = box.min[0]; x < box.max[0]; x++)
       for (let y = box.min[1]; y < box.max[1]; y++)
-        for (let z = box.min[2]; z < box.max[2]; z++)
-          if (accepts(this.get(x, y, z), [x, y, z])) selected.push([x, y, z]);
+        for (let z = box.min[2]; z < box.max[2]; z++, offset++)
+          if (accepts(this.get(x, y, z), [x, y, z])) {
+            const key = Math.floor(offset / 4096);
+            let page = pages.get(key);
+            if (!page) pages.set(key, (page = new Uint32Array(128)));
+            page[(offset >> 5) & 127] |= 1 << (offset & 31);
+            count++;
+          }
     const id = state === null ? VOID : this.intern(state);
-    for (const [x, y, z] of selected) this.setId(x, y, z, id);
-    return selected.length;
+    const depth = box.max[2] - box.min[2],
+      height = box.max[1] - box.min[1];
+    for (const [key, page] of pages)
+      for (let i = 0; i < page.length; i++)
+        for (let bits = page[i]; bits; bits &= bits - 1) {
+          const index = key * 4096 + i * 32 + 31 - Math.clz32(bits & -bits);
+          const row = Math.floor(index / depth);
+          this.setId(
+            box.min[0] + Math.floor(row / height),
+            box.min[1] + (row % height),
+            box.min[2] + (index % depth),
+            id,
+          );
+        }
+    return count;
   }
   /** Translation-only prefab paste. No silent fake rotation of directional states. */
-  paste(prefab: Structure, offset: Vec3) {
+  paste(prefab: Structure, offset: Vec3, clip?: Box) {
     if (prefab === this) throw new Error('Paste requires a separate source snapshot');
+    if (clip) assertBox(clip);
+    if (offset.length !== 3 || !offset.every(Number.isSafeInteger)) throw Error('Invalid paste offset');
     const ids = prefab.palette.map((s) => (s ? this.intern(s) : VOID));
-    prefab.forEach((x, y, z, id) => this.setId(x + offset[0], y + offset[1], z + offset[2], ids[id]));
+    prefab.forEach((x, y, z, id) => {
+      x += offset[0];
+      y += offset[1];
+      z += offset[2];
+      if (!clip || contains(clip, x, y, z)) this.setId(x, y, z, ids[id]);
+    });
   }
   /**
    * Chunk-aligned cell storage, one 16³ array at a time.
@@ -309,21 +355,28 @@ export class Structure {
     const min: Vec3 = [Infinity, Infinity, Infinity],
       max: Vec3 = [-Infinity, -Infinity, -Infinity];
     const materials: Record<string, number> = {};
+    const counts = new Float64Array(this.palette.length);
+    const used: number[] = [];
     let occupied = 0,
       explicitAir = 0;
     this.forEach((x, y, z, id) => {
-      const s = this.palette[id]!;
-      if (s.name === 'minecraft:air') {
+      if (this.palette[id]!.name === 'minecraft:air') {
         explicitAir++;
         return;
       }
       occupied++;
-      materials[s.name] = (materials[s.name] ?? 0) + 1;
-      [x, y, z].forEach((v, i) => {
-        min[i] = Math.min(min[i], v);
-        max[i] = Math.max(max[i], v + 1);
-      });
+      if (!counts[id]++) used.push(id);
+      if (x < min[0]) min[0] = x;
+      if (y < min[1]) min[1] = y;
+      if (z < min[2]) min[2] = z;
+      if (x >= max[0]) max[0] = x + 1;
+      if (y >= max[1]) max[1] = y + 1;
+      if (z >= max[2]) max[2] = z + 1;
     }, region);
+    for (const id of used) {
+      const name = this.palette[id]!.name;
+      materials[name] = (materials[name] ?? 0) + counts[id];
+    }
     return {
       revision: this.revision,
       occupied,

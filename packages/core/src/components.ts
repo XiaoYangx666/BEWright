@@ -1,25 +1,51 @@
-import { Structure, type Vec3 } from './structure.js';
+import { Structure, type Box, type Vec3 } from './structure.js';
 /** Ordered layers: later insertion wins; replacing an ID preserves its priority.
  * Inputs are copied. Mutate the result only through replace(); direct writes are not layers.
  */
 export class Components {
   readonly world = new Structure();
   private layers = new Map<string, Structure>();
-  replace(id: string, source: Structure | null) {
-    const snapshot = new Structure();
-    if (source) snapshot.paste(source, [0, 0, 0]);
-    const affected = new Map<string, Vec3>();
-    const collect = (s?: Structure) => s?.forEach((x, y, z) => affected.set(`${x},${y},${z}`, [x, y, z]));
-    collect(this.layers.get(id));
-    collect(snapshot);
-    if (source) this.layers.set(id, snapshot);
-    else this.layers.delete(id);
-    const ordered = [...this.layers.values()].reverse();
-    for (const p of affected.values()) {
-      const layer = ordered.find((s) => s.getId(...p) !== 0);
-      this.world.set(...p, layer?.get(...p) ?? null);
+  /** Translate directly into the detached layer. Clip in destination coordinates. */
+  replace(id: string, source: Structure | null, options: { offset?: Vec3; clip?: Box } = {}) {
+    const previous = this.layers.get(id);
+    if (!source && !previous) return 0;
+    const { offset = [0, 0, 0], clip } = options;
+    const snapshot = new Structure(false);
+    if (source) {
+      snapshot.paste(source, offset, clip);
+      this.layers.set(id, snapshot);
+    } else this.layers.delete(id);
+
+    // Appending always wins. Intern on first use so palette and chunk ordering
+    // stay identical to the general case, without allocating a coordinate set.
+    if (!previous) {
+      const ids = new Uint16Array(snapshot.palette.length);
+      snapshot.forEach((x, y, z, index) => {
+        const mapped = ids[index] || (ids[index] = this.world.intern(snapshot.palette[index]!));
+        this.world.setId(x, y, z, mapped);
+      });
+      return snapshot.revision; // one change per non-VOID cell in a fresh layer
     }
-    return affected.size;
+
+    // The two sparse maps already encode the union: visit old cells first,
+    // then only newly covered cells, preserving the original traversal order.
+    const ordered = [...this.layers.values()].reverse();
+    let affected = 0;
+    const update = (x: number, y: number, z: number) => {
+      affected++;
+      for (const layer of ordered) {
+        const index = layer.getId(x, y, z);
+        if (!index) continue;
+        this.world.set(x, y, z, layer.palette[index]);
+        return;
+      }
+      this.world.setId(x, y, z, 0);
+    };
+    previous.forEach(update);
+    snapshot.forEach((x, y, z) => {
+      if (!previous.getId(x, y, z)) update(x, y, z);
+    });
+    return affected;
   }
   /** Detached metadata; callers cannot mutate stored snapshots through this API. */
   list() {
