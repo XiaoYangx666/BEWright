@@ -25,7 +25,7 @@ import {
 } from '../../content/definition.js';
 import { findBuilding, type ContentOptions } from '../../content/discover.js';
 import { loadBuilding, type LoadedBuilding } from '../../content/load.js';
-import { cpuFallbackReasons, type RenderScene, type RenderOptions } from './render.js';
+import { cpuFallbackReasons, type RenderScene } from './render.js';
 import type { PreviewSnapshot } from '../../preview/incremental.js';
 import { buildingBlockSupport } from '../../content/block-support.js';
 import type { Diagnostic } from '../../authoring/diagnostic-core.js';
@@ -34,7 +34,6 @@ import { diagnosticMarkers } from '../../preview/diagnostics.js';
 const VIEWS = ['iso', 'top', 'front', 'side'] as const;
 
 export type PreviewRenderOptions = {
-  renderer?: RenderOptions['renderer'];
   styleName: string;
   noRender: boolean;
   noLegend?: boolean;

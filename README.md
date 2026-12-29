@@ -14,7 +14,7 @@ cd BEWright
 bun install
 bun run build
 bun dist/cli/index.js build demo-arch
-bun dist/cli/index.js preview demo-arch --renderer cpu --ssaa 2
+bun dist/cli/index.js preview demo-arch --ssaa 2
 bun dist/cli/index.js preview demo-arch --watch
 ```
 

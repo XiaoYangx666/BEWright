@@ -30,7 +30,7 @@ function pngSize(bytes: Buffer) {
   return [bytes.readUInt32BE(16), bytes.readUInt32BE(20)];
 }
 
-test('preview --renderer cpu writes a PNG and honors --ssaa', async (t) => {
+test('preview writes a PNG and honors --ssaa', async (t) => {
   await mkdir('cache', { recursive: true });
   const root = await fixture('raster-cpu-fixture');
   const out = await mkdtemp(join('cache', 'raster-cli-out-'));
@@ -42,8 +42,6 @@ test('preview --renderer cpu writes a PNG and honors --ssaa', async (t) => {
         'raster-cpu-fixture',
         '--content',
         root,
-        '--renderer',
-        'cpu',
         '--ssaa',
         ssaa,
         '--width',
@@ -83,8 +81,6 @@ test('cpu renders non-ASCII titles without writing files for invalid backgrounds
       root,
       '--view-name',
       'title',
-      '--renderer',
-      'cpu',
       '--width',
       '128',
       '--height',
@@ -103,8 +99,6 @@ test('cpu renders non-ASCII titles without writing files for invalid backgrounds
             'raster-cpu-text-fixture',
             '--content',
             root,
-            '--renderer',
-            'cpu',
             '--background',
             'not-a-color',
             '--width',
@@ -154,8 +148,6 @@ test('static preview renders resource-pack textures entirely on the CPU', async 
       'raster-texture-fixture',
       '--content',
       root,
-      '--renderer',
-      'cpu',
       '--resource-pack',
       pack,
       '--width',
@@ -191,10 +183,8 @@ test('CPU handles textures, non-ASCII text and CSS backgrounds without fallback'
   assert.deepEqual(cpuFallbackReasons(base, '#abc'), []);
 });
 
-test('watch/agent reject renderer flags and CLI validates values', async () => {
-  await assert.rejects(() => previewCommand(['anything', '--watch', '--renderer', 'auto']), /static preview/);
+test('watch/agent reject static-only flags and CLI validates values', async () => {
   await assert.rejects(() => previewCommand(['anything', '--agent', '--ssaa', '2']), /static preview/);
-  await assert.rejects(() => previewCommand(['anything', '--renderer', 'gpu']), /--renderer/);
   await assert.rejects(() => previewCommand(['anything', '--ssaa', '4']), /--ssaa/);
 });
 

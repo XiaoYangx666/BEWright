@@ -96,7 +96,7 @@ test('static, batch and incremental previews publish identical packed geometry f
     {},
     job,
     {},
-    { ...cli, noRender: false, renderer: 'cpu' },
+    { ...cli, noRender: false },
     shared,
   );
   let snapshot!: PreviewSnapshot;

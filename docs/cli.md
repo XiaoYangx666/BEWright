@@ -98,7 +98,7 @@ bun dist/cli/index.js build demo-arch --export            # 需要结构文件�
 
 ```powershell
 bun dist/cli/index.js preview demo-arch --name demo-arch
-bun dist/cli/index.js preview demo-arch --renderer cpu --ssaa 2 --report
+bun dist/cli/index.js preview demo-arch --ssaa 2 --report
 bun dist/cli/index.js preview demo-arch --list                  # 列出建筑声明的视图
 bun dist/cli/index.js preview demo-arch --view-name front       # 用声明视图的机位与配色
 bun dist/cli/index.js preview demo-arch --all-views           # 一次渲染所有声明视图
@@ -130,7 +130,6 @@ bun dist/cli/index.js preview demo-arch --param height=6 --name tall-arch
 | `--background <color>` | 静态预览背景色，默认 `#eaf0f4`；接受 `#RGB` / `#RRGGBB`、`rgb(...)` / `rgba(...)` 和常见颜色名 |
 | `--width/--height N` | 视口尺寸，默认 1280×960 |
 | `--no-render` | 只生成网格，不渲染 PNG |
-| `--renderer auto\|cpu` | 静态预览后端，默认 `auto`；目前 `auto` 与 `cpu` 均使用纯 TypeScript CPU 渲染器 |
 | `--ssaa 1\|2` | CPU 超采样，默认 1。2 表示宽高各加倍后取四个样本的均值，对整批视图生效；含超采样的单张画布最多 33,554,432 个样本 |
 | `--no-title` | 隐藏静态预览标题 |
 | `--no-legend` | 静态预览不绘制底部材料图例 |
@@ -146,7 +145,7 @@ bun dist/cli/index.js preview demo-arch --param height=6 --name tall-arch
 | `--watch-path <目录>` | 额外监听共享源码目录，可重复；需要 `--watch` |
 | `--json` | 输出机器可读的渲染结果或指标 |
 
-组件参数（`--focus/--isolate/--hide`）只对返回 `Components` 的建筑有效。`--agent` 和 `--watch` 用于交互式 Three.js 预览，不接受 `--renderer`、`--ssaa` 或资源包纹理参数。
+组件参数（`--focus/--isolate/--hide`）只对返回 `Components` 的建筑有效。`--agent` 和 `--watch` 用于交互式 Three.js 预览，不接受 `--ssaa` 或资源包纹理参数。
 
 常驻模式示例：`bun dist/cli/index.js preview demo-arch --watch --port 4100 --view-name front`。
 页面的机位下拉框可直接切换同一模型的声明机位和四个全景方向，不重新生成或下载网格。

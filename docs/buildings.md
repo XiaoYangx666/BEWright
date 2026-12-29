@@ -85,6 +85,8 @@ export default defineBuilding({
 |---|---|---|
 | `id` / `name` | 是 | 必须与清单一致 |
 | `build(args)` | 是 | 返回 `Structure` 或 `Components`；固定参数应生成确定、完整的模型，不依赖调用次数 |
+| `buildTile(args, tile)` | 否 | 超大型建筑的可选分片生成函数；按水平列分片接收 `{ region, paddedRegion, shard, halo }` 并返回该分片（供 `forEachBuiltTile` / `buildShardedMeshes` 调用，CLI 暂未自动分派） |
+| `tileShard` | 否 | `buildTile` 的水平分片边长（16 的正整数倍，默认 64） |
 | `bounds` | 是 | 半开区间 `{min,max}`；导出、分片、导入都基于它 |
 | `spawn` | 否 | 模型坐标中的出生点。Java 沿用原坐标。Bedrock 的 `import --local` 在未旋转、该点落入写入区域时换算为世界坐标；其他情况可用 `--spawn` 指定 |
 | `params` | 否 | 参数声明，见下 |

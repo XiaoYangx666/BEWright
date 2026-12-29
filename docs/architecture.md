@@ -83,6 +83,7 @@ src/                          工具本体与兼容入口（可独立发布）
 │   ├── deployment-target.ts  部署目标、基线、锁与备份目录
 ├── content/                  外部建筑内容子系统
 │   ├── model.ts              共享生成与目标准备；命令内按生成函数复用，视图状态推导与源模型隔离
+│   ├── tiles.ts              可选分片构筑执行器（tileRegions / forEachBuiltTile / buildShardedMeshes）
 │   ├── definition.ts         转导 @bewright/authoring/definition（兼容入口）
 │   ├── discover.ts           内容根解析 + 清单扫描
 │   ├── load.ts               动态 import + 定义校验
@@ -131,7 +132,13 @@ const frame = rasterize([mesh(world, bounds)], {
 const png = encodePng(1280, 960, frame.rgb);
 ```
 
-`rasterize` 接受 `MeshData`、`unpackMeshData` 返回的数组通道或 `QuadWriter.finishMesh()` 生成的 `QuadMesh`，输出从上至下排列的 sRGB 字节。提供 `eye` 和 `target` 时使用垂直视场角 65° 的透视相机，先裁剪近远平面，再按倒数深度插值。正交相机支持按几何或边界取景。半透明三角形在所有区块间按平均深度从远到近混合，相交面可能出现次序误差。ASCII 文字使用内置点阵字形，其他字符通过 `fontkit` 读取系统字体绘制；找不到字体时显示方框，可用 `BEWRIGHT_FONT` 指定字体文件。支持 `TextureBatch` 纹理（`opaque` / `cutout` / `blend`）。
+`rasterize` 接受 `MeshData`、`unpackMeshData` 返回的数组通道或 `QuadWriter.finishMesh()` 生成的 `QuadMesh`，输出从上至下排列的 sRGB 字节。提供 `eye` 和 `target` 时使用垂直视场角 65° 的透视相机，先裁剪近远平面，再按倒数深度插值。正交相机支持按几何或边界取景。半透明三角形在所有区块间按平均深度从远到近混合（使用紧凑 `Float32Array` 缓冲，112 B/三角形），相交面可能出现次序误差。ASCII 文字使用内置点阵字形，其他字符通过 `fontkit` 读取系统字体绘制；找不到字体时显示方框，可用 `BEWRIGHT_FONT` 指定字体文件。支持 `TextureBatch` 纹理（`opaque` / `cutout` / `blend`）。
+
+对于超大型场景，推荐使用 `createRasterSession(options)`（`push(mesh)` / `finish()`）逐区块流式送入并立即释放网格；`fit: 'bounds'` 与透视 `eye` 相机均可直接流式渲染（`fit: 'geometry'` 无 `eye` 时需预先确定相机，会显式报错）。`renderCpuScenes` 对单场景且满足流式条件的静态渲染默认走此路径。
+
+`LightField.computeWindow(world, region, halo = CHUNK)` 提供只读窗口化光照基线，仅对 `region` 水平外扩 `halo`（默认 16 格）内的区块分配 `cost` / `block` / `sky` 网格并跳过 `cellSignatures`；`recomputeSky` 仍对齐全局垂直范围，使核心区内光照与全量 `LightField.compute(world)` 一致。
+
+`BuildingDefinition` 另支持可选的 `buildTile(args, tile)` 与 `tileShard`（16 的正整数倍，默认 64）。通过 [src/content/tiles.ts](../src/content/tiles.ts) 的 `forEachBuiltTile()` 与 `buildShardedMeshes()`，可按水平列分片逐片构筑、原地推导墙连接（无 `world.clone()`）、按需开启窗口光照或保持无光照（此时 `halo = 1`）、分批写盘并立即释放该分片。CLI 的 `build` / `import` 目前仍默认调用 `build`，尚未自动分派 `buildTile`。
 
 `content/model.ts` 负责共享模型阶段：`buildModel` 生成并取出 Structure/Components；`prepareModel` 显式选择 Bedrock 墙状态推导或保留源状态（Java 编码器独立推导目标连接）。它不执行建筑检查、渲染、导出或 I/O。`modelSession` 只在一次命令、固定参数内复用生成函数；预览准备结果按源模型和选区复用，不修改源模型，也不跨热更新缓存建筑函数。
 
@@ -192,7 +199,7 @@ ModelCheckSummary { status, executed, severity, counts, diagnostics }
 
 纯重构可能改变调色板分配顺序。逐格比较方块名称、状态、显式空气和 VOID，可以判断最终模型是否一致。
 
-`cache/meshes/<id>/` 是**读写缓存**，不是单向输出：网格按「世界内容 + 区域 + 配色 + 是否光照 + 缓存版本」的内容指纹寻址，指纹相同就直接复用磁盘上的打包文件，既不重新网格化也不重写。因此只差机位的多个视图（全模型共用同一批缓冲）只网格化一次，模型未变的后续 `bewright build` 可复用网格，但仍会生成模型并验证缓存。报告里 `meshMs` 是整个视图阶段，`meshOnlyMs` 与 `cacheMs` 才是网格与缓存 I/O 的分项——排查构建变慢时看后两项。
+`cache/meshes/<id>/` 是**读写缓存**，不是单向输出：网格按「世界内容 + 区域 + 配色 + 是否光照 + 缓存版本」的内容指纹寻址，指纹相同就直接复用磁盘上的打包文件，既不重新网格化也不重写。因此只差机位的多个视图（全模型共用同一批缓冲）只网格化一次，模型未变的后续 `bewright build` 可复用网格，但仍会生成模型并验证缓存。冷构建时每满 16 个区块即分批调用 `writePackedMeshes()` 落盘并清空缓冲，同时在索引 `parts[key].bounds` 中记录逐区块几何 AABB。报告里 `meshMs` 是整个视图阶段，`meshOnlyMs` 与 `cacheMs` 才是网格与缓存 I/O 的分项——排查构建变慢时看后两项。
 
 局部修改时，索引还保存上次模型的逐区块语义指纹和每个网格文件的来源。构建比较变化区块，复用未受几何及光照影响的旧文件。`light.bin` 保存方块光、天空光和逐格光照签名，使用模型指纹及校验和验证；命中后 `LightField.applyWorld()` 修复变化区块的方块光，不透明度变化时只重算相邻两圈区块列的天空光。区块拓扑变化、缓存损坏或版本不兼容时回退到完整光照计算。报告中的 `lightSource` 区分 `computed`、`restored` 和 `unused`，`lightCacheMs` 记录光照快照写入耗时。
 
