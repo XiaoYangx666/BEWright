@@ -35,7 +35,7 @@ function createFakeHost(heightRange = { min: -64, max: 320 }) {
       resolved.push(state.name);
       return { stateName: state.name, states: state.states } as unknown as BlockPermutation;
     },
-    fill(_dimension, min, maxInclusive, permutation) {
+    fill(_dimension, min, maxInclusive, permutation, verification = 'full') {
       const stateName = (permutation as unknown as { stateName: string }).stateName;
       const blocks =
         (maxInclusive.x - min.x + 1) * (maxInclusive.y - min.y + 1) * (maxInclusive.z - min.z + 1);
@@ -55,6 +55,11 @@ function createFakeHost(heightRange = { min: -64, max: 320 }) {
       for (let x = min.x; x <= maxInclusive.x; x++)
         for (let y = min.y; y <= maxInclusive.y; y++)
           for (let z = min.z; z <= maxInclusive.z; z++) written.set(`${x},${y},${z}`, stateName);
+      if (verification === 'none') return { checkedCells: 0, failedCells: 0 };
+      return {
+        checkedCells: verification === 'sample' ? Math.min(1, blocks) : blocks,
+        failedCells: 0,
+      };
     },
     isUnloaded(error) {
       return typeof error === 'object' && error !== null && (error as { code?: string }).code === 'UNLOADED_CHUNK';
@@ -128,6 +133,24 @@ function baseOptions(host: FakeHost, overrides: Partial<BuildOptions> = {}): Bui
   };
 }
 
+function fullStats(
+  blocksWritten: number,
+  fillCalls: number,
+  retries: number,
+  ticks: number,
+  mergedBoxes: number,
+  checkedCells = blocksWritten,
+) {
+  return {
+    blocksWritten,
+    fillCalls,
+    retries,
+    ticks,
+    mergedBoxes,
+    verification: { requested: 'full', applied: 'full', checkedCells, failedCells: 0 },
+  };
+}
+
 function assertSyncInvalid(fn: () => unknown, pattern: RegExp) {
   try {
     fn();
@@ -135,7 +158,7 @@ function assertSyncInvalid(fn: () => unknown, pattern: RegExp) {
     assert.ok(error instanceof BuildError);
     assert.equal(error.code, 'INVALID');
     assert.match(error.reason, pattern);
-    assert.deepEqual(error.stats, { blocksWritten: 0, fillCalls: 0, retries: 0, ticks: 0 });
+    assert.deepEqual(error.stats, fullStats(0, 0, 0, 0, 0, 0));
     return;
   }
   assert.fail('Expected a synchronous BuildError');
@@ -190,7 +213,7 @@ test('stepped generation spends stepsPerTick, counts completion, translates anch
   assert.ok(Object.isFrozen(result.anchors));
   assert.ok(Object.isFrozen(result.anchors.top));
   assert.deepEqual(result.bounds, { min: [9, 20, 30], max: [12, 23, 32] });
-  assert.deepEqual(result.stats, { blocksWritten: 2, fillCalls: 2, retries: 0, ticks: 2 });
+  assert.deepEqual(result.stats, fullStats(2, 2, 0, 2, 2));
   assert.deepEqual(job.progress, { phase: 'done', blocksWritten: 2, totalBlocks: 2, generationSteps: 4 });
 });
 
@@ -498,7 +521,7 @@ test('unloaded retries reuse the generated plan without stepping the generator a
   assert.equal(job.progress.generationSteps, 2);
   const result = await job.done;
   assert.deepEqual(result.anchors, { exit: { x: 6, y: 1, z: 2 } });
-  assert.deepEqual(result.stats, { blocksWritten: 2, fillCalls: 2, retries: 1, ticks: 3 });
+  assert.deepEqual(result.stats, fullStats(2, 2, 1, 3, 1));
   assert.equal(host.written.size, 2);
   assert.equal(host.calls.length, 2);
 });
@@ -542,5 +565,5 @@ test('old synchronous definitions still generate in one step with empty anchors'
   const result = await expectSuccess(host, job);
   assert.deepEqual(result.anchors, {});
   assert.equal(job.progress.generationSteps, 1);
-  assert.deepEqual(result.stats, { blocksWritten: 1, fillCalls: 1, retries: 0, ticks: 1 });
+  assert.deepEqual(result.stats, fullStats(1, 1, 0, 1, 1));
 });

@@ -38,7 +38,7 @@ function createFakeHost(heightRange = { min: -64, max: 320 }) {
       resolved.push(state.name);
       return { stateName: state.name, states: state.states } as unknown as BlockPermutation;
     },
-    fill(_dimension, min, maxInclusive, permutation) {
+    fill(_dimension, min, maxInclusive, permutation, verification = 'full') {
       const stateName = (permutation as unknown as { stateName: string }).stateName;
       const blocks =
         (maxInclusive.x - min.x + 1) * (maxInclusive.y - min.y + 1) * (maxInclusive.z - min.z + 1);
@@ -60,6 +60,11 @@ function createFakeHost(heightRange = { min: -64, max: 320 }) {
       for (let x = min.x; x <= maxInclusive.x; x++)
         for (let y = min.y; y <= maxInclusive.y; y++)
           for (let z = min.z; z <= maxInclusive.z; z++) written.set(`${x},${y},${z}`, stateName);
+      if (verification === 'none') return { checkedCells: 0, failedCells: 0 };
+      return {
+        checkedCells: verification === 'sample' ? Math.min(1, blocks) : blocks,
+        failedCells: 0,
+      };
     },
     isUnloaded(error) {
       return typeof error === 'object' && error !== null && (error as { code?: string }).code === 'UNLOADED_CHUNK';
@@ -125,6 +130,24 @@ async function expectFailure(host: ReturnType<typeof createFakeHost>, job: Build
   return result.error;
 }
 
+function fullStats(
+  blocksWritten: number,
+  fillCalls: number,
+  retries: number,
+  ticks: number,
+  mergedBoxes: number,
+  checkedCells = blocksWritten,
+) {
+  return {
+    blocksWritten,
+    fillCalls,
+    retries,
+    ticks,
+    mergedBoxes,
+    verification: { requested: 'full', applied: 'full', checkedCells, failedCells: 0 },
+  };
+}
+
 function expectSyncInvalid(fn: () => unknown, pattern: RegExp) {
   try {
     fn();
@@ -132,7 +155,7 @@ function expectSyncInvalid(fn: () => unknown, pattern: RegExp) {
     assert.ok(error instanceof BuildError);
     assert.equal(error.code, 'INVALID');
     assert.match(error.reason, pattern);
-    assert.deepEqual(error.stats, { blocksWritten: 0, fillCalls: 0, retries: 0, ticks: 0 });
+    assert.deepEqual(error.stats, fullStats(0, 0, 0, 0, 0, 0));
     return;
   }
   assert.fail('Expected a synchronous BuildError');
@@ -140,7 +163,7 @@ function expectSyncInvalid(fn: () => unknown, pattern: RegExp) {
 
 const unloadedError = () => Object.assign(new Error('chunk is not loaded'), { code: 'UNLOADED_CHUNK' });
 
-test('merges rows bottom-up, splits on chunk boundaries, and preserves negative coordinates and explicit air', async () => {
+test('merges cuboids bottom-up, splits on chunk boundaries, and preserves negative coordinates and explicit air', async () => {
   const world = new Structure();
   world.fill({ min: [-18, 0, 0], max: [19, 1, 1] }, block('stone'));
   world.set(-1, 0, 0, AIR);
@@ -186,7 +209,7 @@ test('merges rows bottom-up, splits on chunk boundaries, and preserves negative 
   assert.deepEqual(result, {
     bounds: { min: [-18, 0, 0], max: [19, 2, 1] },
     anchors: {},
-    stats: { blocksWritten: 38, fillCalls: 6, retries: 0, ticks: 1 },
+    stats: fullStats(38, 6, 0, 1, 6),
   });
   assert.deepEqual(job.progress, { phase: 'done', blocksWritten: 38, totalBlocks: 38, generationSteps: 1 });
 });
@@ -229,13 +252,13 @@ test('honors blocksPerTick and callsPerTick across real nextTick boundaries', as
   assert.deepEqual([host.calls[2]!.min.x, host.calls[2]!.maxInclusive.x, host.calls[2]!.blocks], [4, 4, 1]);
   assert.equal(host.pendingTicks(), 0);
   const result = await job.done;
-  assert.deepEqual(result.stats, { blocksWritten: 5, fillCalls: 3, retries: 0, ticks: 3 });
+  assert.deepEqual(result.stats, fullStats(5, 3, 0, 3, 1));
   assert.deepEqual(result.bounds, { min: [0, 0, 0], max: [5, 1, 1] });
   assert.deepEqual(host.calls.map((call) => call.tick), [1, 2, 3]);
 
   const twoRows = new Structure();
   twoRows.set(0, 0, 0, block('stone'));
-  twoRows.set(0, 0, 1, block('stone'));
+  twoRows.set(0, 0, 1, block('dirt'));
   const rowDef2 = defineBuilding({
     id: 'engine-budget-calls',
     name: 'Budget Calls',
@@ -259,7 +282,7 @@ test('honors blocksPerTick and callsPerTick across real nextTick boundaries', as
   host2.runTick();
   assert.equal(host2.calls.length, 2);
   const result2 = await job2.done;
-  assert.deepEqual(result2.stats, { blocksWritten: 2, fillCalls: 2, retries: 0, ticks: 2 });
+  assert.deepEqual(result2.stats, fullStats(2, 2, 0, 2, 2));
   assert.deepEqual(host2.calls.map((call) => call.tick), [1, 2]);
 });
 
@@ -336,7 +359,7 @@ test('invalid parameters and out-of-bounds or over-budget models reject through 
   const paramError = await expectFailure(paramHost, paramJob);
   assert.equal(paramError.code, 'INVALID');
   assert.match(paramError.reason, /Parameter height must be <= 7/);
-  assert.deepEqual(paramError.stats, { blocksWritten: 0, fillCalls: 0, retries: 0, ticks: 1 });
+  assert.deepEqual(paramError.stats, fullStats(0, 0, 0, 1, 0, 0));
   assert.equal(paramHost.resolved.length, 0);
   assert.equal(paramHost.calls.length, 0);
   assert.equal(paramJob.progress.phase, 'failed');
@@ -592,7 +615,7 @@ test('write failures reject WRITE_FAILED with partial stats and position', async
   assert.equal(error.code, 'WRITE_FAILED');
   assert.match(error.reason, /boom/);
   assert.deepEqual(error.location, { x: 2, y: 0, z: 0 });
-  assert.deepEqual(error.stats, { blocksWritten: 2, fillCalls: 2, retries: 0, ticks: 2 });
+  assert.deepEqual(error.stats, fullStats(2, 2, 0, 2, 1, 2));
   assert.equal(host.calls.length, 2);
   assert.equal(host.calls[0]!.ok, true);
   assert.equal(host.calls[1]!.ok, false);
@@ -635,7 +658,12 @@ test('unloaded chunks retry on later ticks, then succeed or reject after maxChun
   assert.equal(retryHost.calls[2]!.ok, true);
   assert.equal(retryHost.pendingTicks(), 0);
   const retryResult = await retryJob.done;
-  assert.deepEqual(retryResult.stats, { blocksWritten: 3, fillCalls: 3, retries: 2, ticks: 3 });
+  assert.deepEqual(retryResult.stats, fullStats(3, 3, 2, 3, 1));
+  assert.deepEqual(retryHost.calls.map((call) => [call.min, call.maxInclusive]), [
+    [{ x: 0, y: 0, z: 0 }, { x: 2, y: 0, z: 0 }],
+    [{ x: 0, y: 0, z: 0 }, { x: 2, y: 0, z: 0 }],
+    [{ x: 0, y: 0, z: 0 }, { x: 2, y: 0, z: 0 }],
+  ]);
   assert.deepEqual(retryHost.calls.map((call) => call.tick), [1, 2, 3]);
   assert.equal(retryHost.written.size, 3);
 
@@ -655,7 +683,7 @@ test('unloaded chunks retry on later ticks, then succeed or reject after maxChun
   assert.equal(exhaustedError.code, 'UNLOADED');
   assert.match(exhaustedError.reason, /after 2 retries/);
   assert.deepEqual(exhaustedError.location, { x: 0, y: 0, z: 0 });
-  assert.deepEqual(exhaustedError.stats, { blocksWritten: 0, fillCalls: 3, retries: 2, ticks: 3 });
+  assert.deepEqual(exhaustedError.stats, fullStats(0, 3, 2, 3, 1, 0));
   assert.equal(exhaustedHost.written.size, 0);
   assert.deepEqual(exhaustedHost.calls.map((call) => call.tick), [1, 2, 3]);
 
@@ -673,7 +701,7 @@ test('unloaded chunks retry on later ticks, then succeed or reject after maxChun
   );
   const zeroError = await expectFailure(zeroHost, zeroJob);
   assert.equal(zeroError.code, 'UNLOADED');
-  assert.deepEqual(zeroError.stats, { blocksWritten: 0, fillCalls: 1, retries: 0, ticks: 1 });
+  assert.deepEqual(zeroError.stats, fullStats(0, 1, 0, 1, 1, 0));
   assert.equal(zeroHost.pendingTicks(), 0);
 });
 
@@ -707,7 +735,7 @@ test('cancel is idempotent, stops pending writes, and does not change completed 
   assert.equal(beforeResult.ok, false);
   assert.ok(beforeResult.error instanceof BuildError);
   assert.equal(beforeResult.error.code, 'CANCELLED');
-  assert.deepEqual(beforeResult.error.stats, { blocksWritten: 0, fillCalls: 0, retries: 0, ticks: 0 });
+  assert.deepEqual(beforeResult.error.stats, fullStats(0, 0, 0, 0, 0, 0));
   assert.equal(beforeJob.progress.phase, 'cancelled');
   beforeHost.runTick();
   assert.equal(beforeHost.calls.length, 0);
@@ -737,7 +765,7 @@ test('cancel is idempotent, stops pending writes, and does not change completed 
   assert.equal(midResult.ok, false);
   assert.ok(midResult.error instanceof BuildError);
   assert.equal(midResult.error.code, 'CANCELLED');
-  assert.deepEqual(midResult.error.stats, { blocksWritten: 2, fillCalls: 1, retries: 0, ticks: 1 });
+  assert.deepEqual(midResult.error.stats, fullStats(2, 1, 0, 1, 1, 2));
   assert.equal(midJob.progress.phase, 'cancelled');
   assert.equal(midHost.pendingTicks(), 1);
   midHost.runTick();
@@ -781,7 +809,7 @@ test('empty models succeed with null bounds and no host calls', async () => {
   assert.deepEqual(result, {
     bounds: null,
     anchors: {},
-    stats: { blocksWritten: 0, fillCalls: 0, retries: 0, ticks: 1 },
+    stats: fullStats(0, 0, 0, 1, 0, 0),
   });
   assert.equal(host.resolved.length, 0);
   assert.equal(host.calls.length, 0);
@@ -811,7 +839,7 @@ test('explicit-air-only models write air and report its world bounds', async () 
   );
   const result = await expectSuccess(host, job);
   assert.deepEqual(result.bounds, { min: [3, 4, 5], max: [4, 5, 6] });
-  assert.deepEqual(result.stats, { blocksWritten: 1, fillCalls: 1, retries: 0, ticks: 1 });
+  assert.deepEqual(result.stats, fullStats(1, 1, 0, 1, 1));
   assert.equal(host.calls[0]!.stateName, 'minecraft:air');
   assert.equal(host.written.get('3,4,5'), 'minecraft:air');
 });

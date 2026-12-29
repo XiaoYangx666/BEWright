@@ -3,6 +3,7 @@ import { spawnSync } from 'node:child_process';
 import { dirname, resolve } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { compilePlacementPlan, type PlacementPlan } from '@bewright/core';
 
 type MockPermutationLike = {
   readonly type: { id: string };
@@ -58,6 +59,49 @@ async function runChild(scenario: string): Promise<void> {
     }
   }
 
+  class MockListBlockVolume {
+    constructor(readonly locations: Array<{ x: number; y: number; z: number }>) {}
+
+    getCapacity(): number {
+      return this.locations.length;
+    }
+  }
+
+  type MockVolume = MockBlockVolume | MockListBlockVolume;
+
+  function volumeLocations(volume: MockVolume): Array<{ x: number; y: number; z: number }> {
+    if (volume instanceof MockListBlockVolume) return volume.locations;
+    const locations: Array<{ x: number; y: number; z: number }> = [];
+    for (
+      let x = Math.min(volume.from.x, volume.to.x);
+      x <= Math.max(volume.from.x, volume.to.x);
+      x++
+    )
+      for (
+        let y = Math.min(volume.from.y, volume.to.y);
+        y <= Math.max(volume.from.y, volume.to.y);
+        y++
+      )
+        for (
+          let z = Math.min(volume.from.z, volume.to.z);
+          z <= Math.max(volume.from.z, volume.to.z);
+          z++
+        )
+          locations.push({ x, y, z });
+    return locations;
+  }
+
+  function sameMockPermutation(actual: MockPermutation, expected: MockPermutation): boolean {
+    if (actual.type.id !== expected.type.id) return false;
+    const actualStates = actual.getAllStates();
+    const expectedStates = expected.getAllStates();
+    const keys = Object.keys(expectedStates);
+    return (
+      Object.keys(actualStates).length === keys.length &&
+      keys.every((key) => Object.hasOwn(actualStates, key) && actualStates[key] === expectedStates[key])
+    );
+  }
+
   class MockUnloadedChunksError extends Error {
     constructor(message = 'unloaded chunks') {
       super(message);
@@ -79,6 +123,8 @@ async function runChild(scenario: string): Promise<void> {
   let runCallCount = 0;
   let runFailure: ((callIndex: number) => unknown) | undefined;
 
+  const includeListBlockVolume =
+    process.env.BEWRIGHT_ADAPTER_CHILD_CASE !== 'placement-hybrid-no-list';
   mock.module('@minecraft/server', () => ({
     BlockPermutation: {
       resolve(name: string, states: Record<string, unknown> = {}) {
@@ -87,6 +133,7 @@ async function runChild(scenario: string): Promise<void> {
       },
     },
     BlockVolume: MockBlockVolume,
+    ...(includeListBlockVolume ? { ListBlockVolume: MockListBlockVolume } : {}),
     LocationInUnloadedChunkError: MockLocationInUnloadedChunkError,
     UnloadedChunksError: MockUnloadedChunksError,
     system: {
@@ -130,35 +177,65 @@ async function runChild(scenario: string): Promise<void> {
     return callbacks.length;
   }
 
-  function makeWritableDimension() {
+  function makeWritableDimension(options: { containsBlock?: boolean } = {}) {
     const blocks = new Map<string, MockPermutation>();
+    const reads: string[] = [];
+    const containsFilters: unknown[] = [];
     let fillCalls = 0;
+    let listBlockVolumeCalls = 0;
+    let listBlockVolumeCells = 0;
     const dimension = {
       heightRange: { min: -64, max: 320 },
-      fillBlocks(volume: MockBlockVolume, permutation: MockPermutation) {
+      fillBlocks(volume: MockVolume, permutation: MockPermutation) {
         fillCalls++;
-        for (let x = volume.from.x; x <= volume.to.x; x++) {
-          for (let y = volume.from.y; y <= volume.to.y; y++) {
-            for (let z = volume.from.z; z <= volume.to.z; z++) {
-              blocks.set(
-                coordinateKey({ x, y, z }),
-                new MockPermutation(permutation.type.id, permutation.getAllStates()),
-              );
-            }
-          }
+        if (volume instanceof MockListBlockVolume) {
+          listBlockVolumeCalls++;
+          listBlockVolumeCells += volume.locations.length;
+        }
+        for (const location of volumeLocations(volume)) {
+          blocks.set(
+            coordinateKey(location),
+            new MockPermutation(permutation.type.id, permutation.getAllStates()),
+          );
         }
         return { getCapacity: () => volume.getCapacity() };
       },
       getBlock(location: { x: number; y: number; z: number }) {
+        reads.push(coordinateKey(location));
         const permutation = blocks.get(coordinateKey(location));
         return permutation ? { permutation } : undefined;
       },
+      ...(options.containsBlock === false
+        ? {}
+        : {
+            containsBlock(
+              volume: MockVolume,
+              filter?: { excludePermutations?: MockPermutation[] },
+            ) {
+              containsFilters.push(filter);
+              const exclude = filter?.excludePermutations ?? [];
+              for (const location of volumeLocations(volume)) {
+                const actual = blocks.get(coordinateKey(location));
+                if (!actual) return true;
+                if (!exclude.some((expected) => sameMockPermutation(actual, expected))) return true;
+              }
+              return false;
+            },
+          }),
     };
     return {
       dimension,
       blocks,
+      reads,
+      containsFilters,
       get fillCalls() {
         return fillCalls;
+      },
+      get listBlockVolumeCalls() {
+        return listBlockVolumeCalls;
+      },
+      get listBlockVolumeCells() {
+        return listBlockVolumeCells;
       },
     };
   }
@@ -518,8 +595,16 @@ async function runChild(scenario: string): Promise<void> {
     assert.deepEqual(sequence, ['A', 'B', 'A', 'B', 'A', 'B', 'A', 'B']);
     assert.deepEqual(resultA.value.anchors, { exit: { x: 0, y: 1, z: 0 } });
     assert.deepEqual(resultB.value.anchors, { exit: { x: 4, y: 1, z: 0 } });
-    assert.deepEqual(resultA.value.stats, { blocksWritten: 2, fillCalls: 2, retries: 0, ticks: 4 });
-    assert.deepEqual(resultB.value.stats, { blocksWritten: 2, fillCalls: 2, retries: 0, ticks: 4 });
+    const expectedStats = {
+      blocksWritten: 2,
+      fillCalls: 2,
+      retries: 0,
+      ticks: 4,
+      mergedBoxes: 1,
+      verification: { requested: 'full', applied: 'full', checkedCells: 2, failedCells: 0 },
+    };
+    assert.deepEqual(resultA.value.stats, expectedStats);
+    assert.deepEqual(resultB.value.stats, expectedStats);
     assert.equal(blocks.size, 4);
   } else if (scenario === 'scheduler-cancel-skip') {
     const { dimension } = makeWritableDimension();
@@ -644,7 +729,8 @@ async function runChild(scenario: string): Promise<void> {
   } else if (scenario === 'shared-call-cap') {
     const { dimension } = makeWritableDimension();
     const world = new runtime.Structure();
-    for (let z = 0; z < 100; z++) world.set(0, 0, z, runtime.block('stone'));
+    for (let z = 0; z < 100; z++)
+      world.set(0, 0, z, runtime.block(z % 2 === 0 ? 'stone' : 'dirt'));
     const definition = runtime.defineBuilding({
       id: 'shared-call-cap',
       name: 'Shared Call Cap',
@@ -670,7 +756,14 @@ async function runChild(scenario: string): Promise<void> {
     const result = await outcome;
     assert.ok(result.ok, 'job should finish after second slice');
     if (result.ok) {
-      assert.deepEqual(result.value.stats, { blocksWritten: 100, fillCalls: 100, retries: 0, ticks: 2 });
+      assert.deepEqual(result.value.stats, {
+        blocksWritten: 100,
+        fillCalls: 100,
+        retries: 0,
+        ticks: 2,
+        mergedBoxes: 100,
+        verification: { requested: 'full', applied: 'full', checkedCells: 100, failedCells: 0 },
+      });
     }
     assert.equal(ticks.length, 0);
   } else if (scenario === 'scheduler-run-failure') {
@@ -847,6 +940,413 @@ async function runChild(scenario: string): Promise<void> {
     assert.equal(blocks.has('4,0,0'), true);
     assert.equal(currentTick, 2);
     assert.equal(ticks.length, 0);
+  } else if (scenario === 'verification-modes') {
+    const makeDefinition = (id: string, size: [number, number, number]) => {
+      const world = new runtime.Structure();
+      world.fill({ min: [0, 0, 0], max: size }, runtime.block('stone'));
+      return runtime.defineBuilding({
+        id,
+        name: id,
+        bounds: { min: [0, 0, 0], max: size },
+        build: () => world,
+      });
+    };
+    const run = async (
+      id: string,
+      size: [number, number, number],
+      options: { verification?: 'full' | 'sample' | 'auto' | 'none'; dimension?: unknown } = {},
+    ) => {
+      const writable = makeWritableDimension();
+      const dimension = options.dimension ?? writable.dimension;
+      const job = adapter.startBuild(makeDefinition(id, size), {
+        dimension: dimension as never,
+        origin: { x: 0, y: 0, z: 0 },
+        allowedBounds: { min: [0, 0, 0], max: size },
+        ...(options.verification === undefined ? {} : { verification: options.verification }),
+      });
+      const outcome = await settle(job);
+      return {
+        ...outcome,
+        fillCalls: writable.fillCalls,
+        reads: writable.reads,
+        containsCalls: writable.containsFilters.length,
+      };
+    };
+
+    const small: [number, number, number] = [8, 8, 8];
+    const defaultRun = await run('verify-default', small);
+    assert.equal(defaultRun.error, undefined);
+    assert.ok(defaultRun.result);
+    assert.equal(defaultRun.fillCalls, 1);
+    assert.equal(defaultRun.containsCalls, 1, 'full verification should prefer native containsBlock');
+    assert.equal(defaultRun.reads.length, 0, 'native containsBlock success needs no per-cell reads');
+    assert.equal(defaultRun.result.stats.blocksWritten, 512);
+    assert.deepEqual(defaultRun.result.stats.verification, {
+      requested: 'full',
+      applied: 'full',
+      checkedCells: 512,
+      failedCells: 0,
+    });
+
+    const noNativeWritable = makeWritableDimension({ containsBlock: false });
+    const noNativeJob = adapter.startBuild(makeDefinition('verify-no-native', small), {
+      dimension: noNativeWritable.dimension as never,
+      origin: { x: 0, y: 0, z: 0 },
+      allowedBounds: { min: [0, 0, 0], max: small },
+      verification: 'full',
+    });
+    const noNative = await settle(noNativeJob);
+    assert.equal(noNative.error, undefined);
+    assert.ok(noNative.result);
+    assert.equal(noNativeWritable.containsFilters.length, 0);
+    assert.equal(noNativeWritable.reads.length, 512, 'missing containsBlock falls back per cell');
+    assert.equal(noNative.result.stats.verification?.checkedCells, 512);
+    assert.equal(noNative.result.stats.verification?.failedCells, 0);
+
+    const sampleRun = await run('verify-sample', small, { verification: 'sample' });
+    assert.equal(sampleRun.error, undefined);
+    assert.ok(sampleRun.result);
+    assert.equal(sampleRun.fillCalls, 1);
+    assert.equal(sampleRun.containsCalls, 0, 'sample verification stays per-cell sampling');
+    assert.ok(sampleRun.reads.length > 0 && sampleRun.reads.length < 512);
+    assert.equal(sampleRun.result.stats.verification?.checkedCells, sampleRun.reads.length);
+    assert.deepEqual(sampleRun.result.stats.verification, {
+      requested: 'sample',
+      applied: 'sample',
+      checkedCells: sampleRun.reads.length,
+      failedCells: 0,
+    });
+    assert.ok(sampleRun.reads.includes('0,0,0'));
+    assert.ok(sampleRun.reads.includes('7,7,7'));
+    assert.ok(sampleRun.reads.includes('3,3,3'));
+    const sampleRepeat = await run('verify-sample', small, { verification: 'sample' });
+    assert.deepEqual(sampleRepeat.reads, sampleRun.reads, 'sample points must be deterministic');
+
+    const noneRun = await run('verify-none', small, { verification: 'none' });
+    assert.equal(noneRun.error, undefined);
+    assert.ok(noneRun.result);
+    assert.equal(noneRun.fillCalls, 1);
+    assert.equal(noneRun.reads.length, 0);
+    assert.equal(noneRun.containsCalls, 0);
+    assert.deepEqual(noneRun.result.stats.verification, {
+      requested: 'none',
+      applied: 'none',
+      checkedCells: 0,
+      failedCells: 0,
+    });
+
+    const autoSmall = await run('verify-auto-small', small, { verification: 'auto' });
+    assert.equal(autoSmall.error, undefined);
+    assert.ok(autoSmall.result);
+    assert.equal(autoSmall.containsCalls, 1);
+    assert.equal(autoSmall.reads.length, 0);
+    assert.deepEqual(autoSmall.result.stats.verification, {
+      requested: 'auto',
+      applied: 'full',
+      checkedCells: 512,
+      failedCells: 0,
+    });
+
+    const large: [number, number, number] = [17, 16, 16];
+    const autoLarge = await run('verify-auto-large', large, { verification: 'auto' });
+    assert.equal(autoLarge.error, undefined);
+    assert.ok(autoLarge.result);
+    assert.equal(autoLarge.result.stats.blocksWritten, 4352);
+    assert.equal(autoLarge.fillCalls, 2);
+    assert.equal(autoLarge.containsCalls, 0);
+    assert.equal(autoLarge.result.stats.mergedBoxes, 2);
+    assert.equal(autoLarge.result.stats.verification?.requested, 'auto');
+    assert.equal(autoLarge.result.stats.verification?.applied, 'sample');
+    assert.ok(autoLarge.reads.length > 0 && autoLarge.reads.length < 4352);
+    assert.equal(autoLarge.result.stats.verification?.checkedCells, autoLarge.reads.length);
+
+    const fullMismatchBase = makeWritableDimension();
+    const fullMismatchDimension = {
+      heightRange: fullMismatchBase.dimension.heightRange,
+      fillBlocks(volume: MockVolume, permutation: MockPermutation) {
+        const placed = fullMismatchBase.dimension.fillBlocks(volume, permutation);
+        fullMismatchBase.blocks.delete('0,0,0');
+        return placed;
+      },
+      getBlock(location: { x: number; y: number; z: number }) {
+        return fullMismatchBase.dimension.getBlock(location);
+      },
+      containsBlock(volume: MockVolume, filter: unknown) {
+        return fullMismatchBase.dimension.containsBlock!(volume, filter as never);
+      },
+    };
+    const fullMismatchJob = adapter.startBuild(makeDefinition('verify-full-mismatch', small), {
+      dimension: fullMismatchDimension as never,
+      origin: { x: 0, y: 0, z: 0 },
+      allowedBounds: { min: [0, 0, 0], max: small },
+      verification: 'full',
+    });
+    const fullMismatch = await settle(fullMismatchJob);
+    assert.equal(fullMismatch.result, undefined);
+    assert.ok(fullMismatch.error instanceof adapter.BuildError);
+    assert.equal(fullMismatch.error.code, 'WRITE_FAILED');
+    assert.match(fullMismatch.error.reason, /left 1 of 512 blocks unwritten/);
+    assert.match(fullMismatch.error.reason, /first mismatch at 0,0,0/);
+    assert.equal(fullMismatchBase.containsFilters.length, 1);
+    assert.equal(fullMismatchBase.reads.length, 512, 'native mismatch localizes by reading all cells');
+    assert.equal(fullMismatchBase.fillCalls, 1);
+    assert.equal(fullMismatch.error.stats.fillCalls, 1);
+    assert.equal(fullMismatch.error.stats.blocksWritten, 0);
+    assert.equal(fullMismatch.error.stats.verification?.checkedCells, 512);
+    assert.equal(fullMismatch.error.stats.verification?.failedCells, 1);
+
+    const mismatchBase = makeWritableDimension();
+    const mismatchDimension = {
+      heightRange: mismatchBase.dimension.heightRange,
+      fillBlocks(volume: MockBlockVolume, permutation: MockPermutation) {
+        const placed = mismatchBase.dimension.fillBlocks(volume, permutation);
+        mismatchBase.blocks.delete('0,0,0');
+        return placed;
+      },
+      getBlock(location: { x: number; y: number; z: number }) {
+        return mismatchBase.dimension.getBlock(location);
+      },
+    };
+    const mismatch = await run('verify-sample-mismatch', small, {
+      verification: 'sample',
+      dimension: mismatchDimension,
+    });
+    assert.equal(mismatch.result, undefined);
+    assert.ok(mismatch.error instanceof adapter.BuildError);
+    assert.equal(mismatch.error.code, 'WRITE_FAILED');
+    assert.match(mismatch.error.reason, /sample verification found 1 of \d+ sampled blocks mismatched/);
+    assert.match(mismatch.error.reason, /first mismatch at 0,0,0/);
+    assert.equal(mismatch.error.stats.blocksWritten, 0);
+    assert.equal(mismatch.error.stats.fillCalls, 1);
+    assert.equal(mismatch.error.stats.verification?.requested, 'sample');
+    assert.equal(mismatch.error.stats.verification?.applied, 'sample');
+    assert.equal(mismatch.error.stats.verification?.failedCells, 1);
+    assert.equal(mismatch.error.stats.verification?.checkedCells, mismatchBase.reads.length);
+    assert.ok((mismatch.error.stats.verification?.checkedCells ?? 0) > 0);
+  } else if (scenario === 'placement-plan') {
+    const writable = makeWritableDimension();
+    const world = new runtime.Structure();
+    world.fill({ min: [0, 0, 0], max: [4, 2, 4] }, runtime.block('stone'));
+    world.set(0, 0, 0, runtime.block('air'));
+    world.set(1, 0, 0, null);
+    const plan = compilePlacementPlan(world, { min: [0, 0, 0], max: [4, 2, 4] });
+    const before = JSON.stringify(plan);
+    const hooks: Array<{ bounds: unknown; stateName: string; blocksWritten: number }> = [];
+    const job = adapter.startPlacement(plan, {
+      dimension: writable.dimension as never,
+      origin: { x: -2, y: 5, z: -1 },
+      allowedBounds: { min: [-16, 0, -16], max: [16, 16, 16] },
+      limits: { blocksPerTick: 8, callsPerTick: 2 },
+      hooks: {
+        onBoxWritten(record) {
+          hooks.push({
+            bounds: record.bounds,
+            stateName: record.state.name,
+            blocksWritten: record.blocksWritten,
+          });
+        },
+      },
+    });
+    const { result, error } = await settle(job);
+    assert.equal(error, undefined);
+    assert.ok(result);
+    assert.equal(JSON.stringify(plan), before);
+    assert.equal(result.stats.blocksWritten, 31);
+    assert.equal(result.stats.verification?.checkedCells, 31);
+    assert.deepEqual(result.anchors, {});
+    assert.deepEqual(result.bounds, { min: [-2, 5, -1], max: [2, 7, 3] });
+    assert.equal(writable.blocks.get('-2,5,-1')?.type.id, 'minecraft:air');
+    assert.equal(writable.blocks.has('-1,5,-1'), false, 'VOID must preserve the original cell');
+    assert.equal(writable.blocks.get('-1,5,0')?.type.id, 'minecraft:stone');
+    assert.ok(hooks.length > 0);
+    assert.equal(hooks.at(-1)!.blocksWritten, 31);
+
+    // Reuse the same plan at another origin without mutating it.
+    const writable2 = makeWritableDimension();
+    const secondJob = adapter.startPlacement(plan, {
+      dimension: writable2.dimension as never,
+      origin: { x: 10, y: -3, z: 20 },
+      allowedBounds: { min: [0, -16, 0], max: [32, 16, 32] },
+    });
+    const second = await settle(secondJob);
+    assert.equal(second.error, undefined);
+    assert.ok(second.result);
+    assert.equal(second.result.stats.blocksWritten, 31);
+    assert.equal(writable2.blocks.get('10,-3,20')?.type.id, 'minecraft:air');
+    assert.equal(writable2.blocks.has('11,-3,20'), false);
+    assert.equal(JSON.stringify(plan), before);
+  } else if (scenario === 'placement-hybrid' || scenario === 'placement-hybrid-no-list') {
+    const plan: PlacementPlan = {
+      version: 1,
+      size: [32, 4, 8],
+      palette: [
+        { name: 'minecraft:stone', states: {} },
+        { name: 'minecraft:air', states: {} },
+        { name: 'minecraft:dirt', states: {} },
+      ],
+      fills: [
+        [0, 0, 0, 1, 1, 1, 0],
+        [2, 0, 0, 3, 1, 1, 0],
+        [4, 0, 0, 5, 1, 1, 1],
+        [6, 0, 0, 7, 1, 1, 0],
+        [8, 0, 0, 12, 4, 4, 2],
+        [16, 0, 0, 17, 1, 1, 0],
+      ],
+    };
+    const expectedBounds = new Set(
+      plan.fills.map(([x0, y0, z0, x1, y1, z1]) => `${x0},${y0},${z0}..${x1},${y1},${z1}`),
+    );
+    const runHybrid = async (options: { containsBlock?: boolean } = {}) => {
+      const writable = makeWritableDimension(options);
+      for (const gap of ['1,0,0', '0,0,1', '4,0,1'])
+        writable.blocks.set(gap, new MockPermutation('minecraft:emerald_block', {}));
+      const hooks: Array<{
+        bounds: { min: [number, number, number]; max: [number, number, number] };
+        stateName: string;
+        blocks: number;
+        blocksWritten: number;
+        fillCalls: number;
+      }> = [];
+      const job = adapter.startPlacement(plan, {
+        dimension: writable.dimension as never,
+        origin: { x: 0, y: 0, z: 0 },
+        allowedBounds: { min: [0, 0, 0], max: [32, 4, 8] },
+        order: 'chunk',
+        batchMode: 'hybrid',
+        verification: 'full',
+        hooks: {
+          onBoxWritten(record) {
+            hooks.push({
+              bounds: record.bounds,
+              stateName: record.state.name,
+              blocks: record.blocks,
+              blocksWritten: record.blocksWritten,
+              fillCalls: record.fillCalls,
+            });
+          },
+        },
+      });
+      const outcome = await settle(job);
+      return { ...outcome, writable, hooks };
+    };
+
+    const primary = await runHybrid();
+    assert.equal(primary.error, undefined);
+    assert.ok(primary.result);
+    const expectList = includeListBlockVolume;
+    const expectedFillCalls = expectList ? 4 : 6;
+    assert.equal(primary.writable.fillCalls, expectedFillCalls);
+    assert.equal(primary.writable.listBlockVolumeCalls, expectList ? 1 : 0);
+    assert.equal(primary.writable.listBlockVolumeCells, expectList ? 3 : 0);
+    assert.equal(primary.result.stats.fillCalls, expectedFillCalls);
+    assert.equal(primary.result.stats.mergedBoxes, 6);
+    assert.equal(primary.result.stats.blocksWritten, 69);
+    assert.equal(primary.result.stats.verification?.checkedCells, 69);
+    assert.equal(primary.result.stats.verification?.failedCells, 0);
+    assert.equal(primary.writable.containsFilters.length, expectedFillCalls);
+    assert.equal(primary.writable.reads.length, 0);
+    for (const filter of primary.writable.containsFilters) {
+      const record = filter as { excludePermutations?: Array<{ type: { id: string } }> } | undefined;
+      assert.equal(record?.excludePermutations?.length, 1);
+      assert.equal(typeof record?.excludePermutations?.[0]?.type.id, 'string');
+    }
+    assert.equal(primary.writable.blocks.get('0,0,0')?.type.id, 'minecraft:stone');
+    assert.equal(primary.writable.blocks.get('2,0,0')?.type.id, 'minecraft:stone');
+    assert.equal(primary.writable.blocks.get('6,0,0')?.type.id, 'minecraft:stone');
+    assert.equal(primary.writable.blocks.get('16,0,0')?.type.id, 'minecraft:stone');
+    assert.equal(primary.writable.blocks.get('4,0,0')?.type.id, 'minecraft:air');
+    assert.equal(primary.writable.blocks.get('8,3,3')?.type.id, 'minecraft:dirt');
+    for (const gap of ['1,0,0', '0,0,1', '4,0,1'])
+      assert.equal(
+        primary.writable.blocks.get(gap)?.type.id,
+        'minecraft:emerald_block',
+        `VOID/gap cell ${gap} must remain untouched`,
+      );
+
+    assert.equal(primary.hooks.length, 6);
+    assert.equal(primary.hooks.reduce((sum, record) => sum + record.blocks, 0), 69);
+    assert.equal(primary.hooks.at(-1)!.blocksWritten, 69);
+    for (const record of primary.hooks) {
+      const key = `${record.bounds.min.join(',')}..${record.bounds.max.join(',')}`;
+      assert.equal(expectedBounds.has(key), true, `hook must report original box ${key}`);
+      assert.equal(
+        record.blocks,
+        (record.bounds.max[0] - record.bounds.min[0]) *
+          (record.bounds.max[1] - record.bounds.min[1]) *
+          (record.bounds.max[2] - record.bounds.min[2]),
+      );
+    }
+    const batchedStone = primary.hooks.filter(
+      (record) => record.stateName === 'minecraft:stone' && record.bounds.min[0] < 16,
+    );
+    assert.equal(batchedStone.length, 3);
+    if (expectList) {
+      assert.equal(new Set(batchedStone.map((record) => record.fillCalls)).size, 1);
+      assert.equal(batchedStone.every((record) => record.fillCalls === 1), true);
+    } else {
+      assert.equal(new Set(batchedStone.map((record) => record.fillCalls)).size, 3);
+    }
+
+    const noNative = await runHybrid({ containsBlock: false });
+    assert.equal(noNative.error, undefined);
+    assert.ok(noNative.result);
+    assert.equal(noNative.writable.containsFilters.length, 0);
+    assert.equal(noNative.writable.reads.length, 69, 'missing containsBlock falls back per cell');
+    assert.equal(noNative.result.stats.fillCalls, expectedFillCalls);
+    assert.equal(noNative.result.stats.blocksWritten, 69);
+    assert.equal(noNative.result.stats.verification?.checkedCells, 69);
+    assert.equal(noNative.result.stats.verification?.failedCells, 0);
+    assert.equal(noNative.writable.listBlockVolumeCalls, expectList ? 1 : 0);
+
+    if (includeListBlockVolume) {
+      const mismatchBase = makeWritableDimension();
+      let dropped = false;
+      const mismatchDimension = {
+        heightRange: mismatchBase.dimension.heightRange,
+        fillBlocks(volume: MockVolume, permutation: MockPermutation) {
+          const placed = mismatchBase.dimension.fillBlocks(volume, permutation);
+          if (!dropped) {
+            dropped = true;
+            mismatchBase.blocks.delete('0,0,0');
+          }
+          return placed;
+        },
+        getBlock(location: { x: number; y: number; z: number }) {
+          return mismatchBase.dimension.getBlock(location);
+        },
+        containsBlock(volume: MockVolume, filter: unknown) {
+          return mismatchBase.dimension.containsBlock!(volume, filter as never);
+        },
+      };
+      const mismatchHooks: unknown[] = [];
+      const mismatchJob = adapter.startPlacement(plan, {
+        dimension: mismatchDimension as never,
+        origin: { x: 0, y: 0, z: 0 },
+        allowedBounds: { min: [0, 0, 0], max: [32, 4, 8] },
+        order: 'chunk',
+        batchMode: 'hybrid',
+        verification: 'full',
+        hooks: {
+          onBoxWritten(record) {
+            mismatchHooks.push(record);
+          },
+        },
+      });
+      const mismatch = await settle(mismatchJob);
+      assert.equal(mismatch.result, undefined);
+      assert.ok(mismatch.error instanceof adapter.BuildError);
+      assert.equal(mismatch.error.code, 'WRITE_FAILED');
+      assert.match(mismatch.error.reason, /list fill left 1 of 3 blocks unwritten/);
+      assert.match(mismatch.error.reason, /first mismatch at 0,0,0/);
+      assert.equal(mismatchBase.containsFilters.length, 1);
+      assert.equal(mismatchBase.reads.length, 3, 'mismatch localizes by reading only listed cells');
+      assert.equal(mismatchBase.fillCalls, 1);
+      assert.equal(mismatchHooks.length, 0, 'failed list verification emits no write hook');
+      assert.equal(mismatch.error.stats.fillCalls, 1);
+      assert.equal(mismatch.error.stats.blocksWritten, 0);
+      assert.equal(mismatch.error.stats.verification?.checkedCells, 3);
+      assert.equal(mismatch.error.stats.verification?.failedCells, 1);
+    }
   } else {
     throw new Error(`Unknown adapter scenario: ${scenario}`);
   }
@@ -919,5 +1419,21 @@ if (childScenario) {
 
   test('real adapter does not run a second slice in the same world tick', () => {
     runScenario('same-tick-guard');
+  });
+
+  test('bedrock adapter reports verification policy, deterministic samples, auto resolution, none and mismatch stats', () => {
+    runScenario('verification-modes');
+  });
+
+  test('real adapter startPlacement writes a frozen PlacementPlan directly and reuses it', () => {
+    runScenario('placement-plan');
+  });
+
+  test('real adapter hybrid placement uses bounded list fills and native full verification with safe fallback', () => {
+    runScenario('placement-hybrid');
+  });
+
+  test('real adapter hybrid placement falls back to box fills when ListBlockVolume is unavailable', () => {
+    runScenario('placement-hybrid-no-list');
   });
 }

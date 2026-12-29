@@ -248,6 +248,54 @@ export function verifyProgramBedrockTypes(dimension: Dimension): void {
 }
 `;
 
+const PLACEMENT_TYPES_SOURCE = `import type { Dimension } from '@minecraft/server';
+import {
+  startPlacement,
+  type BuildJob,
+  type BuildProgress,
+  type BuildResult,
+  type BuildStats,
+  type PlacementOptions,
+  type PlacementPlan,
+} from '@bewright/bedrock';
+
+export function verifyPlacementTypes(dimension: Dimension): void {
+  const plan: PlacementPlan = {
+    version: 1,
+    size: [2, 1, 1],
+    palette: [
+      { name: 'minecraft:stone', states: {} },
+      { name: 'minecraft:air', states: {} },
+    ],
+    fills: [
+      [0, 0, 0, 1, 1, 1, 0],
+      [1, 0, 0, 2, 1, 1, 1],
+    ],
+  };
+  const options: PlacementOptions = {
+    dimension,
+    origin: { x: 10, y: 20, z: -30 },
+    allowedBounds: { min: [-64, -64, -64], max: [64, 320, 64] },
+    verification: 'full',
+    limits: { blocksPerTick: 32, callsPerTick: 4 },
+    hooks: {
+      onBoxWritten(record) {
+        const bounds = record.bounds;
+        const minX: number = bounds.min[0];
+        const blocks: number = record.blocks;
+        console.log(minX, blocks, record.state.name, record.blocksWritten, record.fillCalls);
+      },
+    },
+  };
+  const job: BuildJob = startPlacement(plan, options);
+  const progress: BuildProgress = job.progress;
+  job.done.then((result: BuildResult) => {
+    const stats: BuildStats = result.stats;
+    console.log(progress.phase, stats.blocksWritten, result.anchors);
+  });
+}
+`;
+
 const CONSUMER_TSCONFIG = JSON.stringify(
   {
     compilerOptions: {
@@ -261,7 +309,7 @@ const CONSUMER_TSCONFIG = JSON.stringify(
       lib: ['ES2023', 'DOM'],
       types: [],
     },
-    include: ['game-entry.ts', 'building.ts', 'stepped-types.ts', 'program-types.ts', 'maze.ts'],
+    include: ['game-entry.ts', 'building.ts', 'stepped-types.ts', 'program-types.ts', 'placement-types.ts', 'maze.ts'],
   },
   null,
   2,
@@ -335,9 +383,19 @@ async function checkInstalledPackages(consumerDir: string, installedRoot: string
     throw new Error('Packed @bewright/bedrock manifest is missing types/import conditions');
 
   const declaration = await readFile(join(installedRoot, '@bewright', 'bedrock', 'dist', 'index.d.ts'), 'utf8');
-  for (const token of ['startBuild', 'BuildError', 'BuildJob', 'BuildOptions', 'BuildProgress', 'BuildStats'])
+  for (const token of [
+    'startBuild',
+    'startPlacement',
+    'PlacementPlan',
+    'PlacementOptions',
+    'BuildError',
+    'BuildJob',
+    'BuildOptions',
+    'BuildProgress',
+    'BuildStats',
+  ])
     if (!declaration.includes(token)) throw new Error(`Packed @bewright/bedrock d.ts is missing ${token}`);
-  for (const leaked of ['BuildHost', 'createBuild', 'createMinecraftHost']) {
+  for (const leaked of ['BuildHost', 'createBuild', 'createPlacementBuild', 'createMinecraftHost']) {
     if (declaration.includes(leaked))
       throw new Error(`Packed @bewright/bedrock d.ts leaks internal host detail: ${leaked}`);
   }
@@ -406,6 +464,7 @@ async function main(): Promise<void> {
   assertPublicImports(BEDROCK_SMOKE_SOURCE, 'game-entry.ts');
   assertPublicImports(STEPPED_TYPES_SOURCE, 'stepped-types.ts');
   assertPublicImports(PROGRAM_TYPES_SOURCE, 'program-types.ts');
+  assertPublicImports(PLACEMENT_TYPES_SOURCE, 'placement-types.ts');
 
   const consumerDir = await mkdtemp(join(tmpdir(), 'bewright-bedrock-consumer-'));
   try {
@@ -435,6 +494,7 @@ async function main(): Promise<void> {
     await writeFile(join(consumerDir, 'game-entry.ts'), BEDROCK_SMOKE_SOURCE);
     await writeFile(join(consumerDir, 'stepped-types.ts'), STEPPED_TYPES_SOURCE);
     await writeFile(join(consumerDir, 'program-types.ts'), PROGRAM_TYPES_SOURCE);
+    await writeFile(join(consumerDir, 'placement-types.ts'), PLACEMENT_TYPES_SOURCE);
     await writeFile(join(consumerDir, 'tsconfig.json'), CONSUMER_TSCONFIG + '\n');
     await mkdir(join(consumerDir, 'behavior-pack', 'scripts'), { recursive: true });
     await writeFile(join(consumerDir, 'behavior-pack', 'manifest.json'), MANIFEST + '\n');
@@ -515,6 +575,7 @@ async function main(): Promise<void> {
           typecheck: 'passed',
           steppedTypes: 'passed',
           programTypes: 'passed',
+          placementTypes: 'passed',
           behaviorPack: {
             output: outputPath,
             externalImports,
