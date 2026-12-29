@@ -1,0 +1,23 @@
+{
+  "name": "@bewright/runtime",
+  "version": "0.0.1",
+  "description": "Host-neutral BEWright building runtime: execute definitions into in-memory models",
+  "type": "module",
+  "files": [
+    "dist/"
+  ],
+  "exports": {
+    ".": {
+      "bewright-src": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "dependencies": {
+    "@bewright/authoring": "workspace:*",
+    "@bewright/core": "workspace:*"
+  },
+  "engines": {
+    "node": ">=23.6"
+  }
+}

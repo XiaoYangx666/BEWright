@@ -1,4 +1,4 @@
-import { block, Components, defineBuilding, Structure } from 'bewright';
+import { block, Components, defineBuilding, Structure } from '@bewright/runtime';
 
 export default defineBuilding({
   id: 'demo-arch',

@@ -1,0 +1,7 @@
+{
+  "schemaVersion": 1,
+  "id": "procedural-maze",
+  "name": "Procedural Maze",
+  "entry": "./building.ts",
+  "editions": ["bedrock", "java"]
+}

@@ -1,11 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
 
 import * as workspaceCore from '@bewright/core';
 import * as workspaceBlocks from '@bewright/blocks';
 import * as workspaceStructure from '@bewright/structure';
 import * as workspacePreview from '@bewright/preview';
 import * as workspaceAuthoring from '@bewright/authoring';
+import * as workspaceRuntime from '@bewright/runtime';
 import * as workspaceWorldJava from '@bewright/world/java';
 import * as workspaceWorldBedrock from '@bewright/world/bedrock';
 import * as workspaceLeveldb from '@bewright/leveldb';
@@ -191,6 +193,48 @@ test('workspace authoring and legacy entries share definition and scene helpers'
     assert.equal(mod.createScene, workspaceAuthoring.createScene, `${entry} createScene identity`);
   }
   assert.equal(workspaceAuthoring.defineBuilding, srcAuthoringDefinition.defineBuilding);
+});
+
+test('workspace runtime entry re-exports shared core and definition helpers', () => {
+  for (const [entry, mod] of Object.entries({
+    '@bewright/runtime': workspaceRuntime,
+    '@bewright/core': workspaceCore,
+  })) {
+    assert.equal(mod.Structure, workspaceCore.Structure, `${entry} Structure identity`);
+    assert.equal(mod.Components, workspaceCore.Components, `${entry} Components identity`);
+    assert.equal(mod.block, workspaceCore.block, `${entry} block identity`);
+  }
+  for (const [entry, mod] of Object.entries({
+    '@bewright/runtime': workspaceRuntime,
+    '@bewright/authoring': workspaceAuthoring,
+  })) {
+    assert.equal(mod.defineBuilding, workspaceAuthoring.defineBuilding, `${entry} defineBuilding identity`);
+    assert.equal(mod.resolveBuildingArgs, workspaceAuthoring.resolveBuildingArgs, `${entry} resolveBuildingArgs identity`);
+  }
+  assert.equal(typeof workspaceRuntime.generateBuilding, 'function');
+});
+
+test('workspace bedrock package keeps @minecraft/server external as a peer', async () => {
+  const manifest = JSON.parse(
+    await readFile(new URL('../../packages/bedrock/package.json', import.meta.url), 'utf8'),
+  ) as {
+    exports: Record<string, Record<string, string>>;
+    dependencies: Record<string, string>;
+    peerDependencies?: Record<string, string>;
+    devDependencies?: Record<string, string>;
+  };
+  assert.equal(manifest.dependencies['@bewright/runtime'], 'workspace:*');
+  assert.equal(manifest.dependencies['@bewright/core'], 'workspace:*');
+  assert.equal(manifest.peerDependencies?.['@minecraft/server'], '2.10.0');
+  assert.equal(manifest.devDependencies?.['@minecraft/server'], '2.10.0');
+  assert.equal(manifest.exports['.']?.['bewright-src'], './src/index.ts');
+  assert.equal(manifest.exports['.']?.['types'], './dist/index.d.ts');
+  assert.equal(manifest.exports['.']?.['import'], './dist/index.js');
+
+  const indexSource = await readFile(new URL('../../packages/bedrock/src/index.ts', import.meta.url), 'utf8');
+  assert.match(indexSource, /export function startBuild/);
+  assert.doesNotMatch(indexSource, /export (?:type )?\{[^}]*\bBuildHost\b/);
+  assert.doesNotMatch(indexSource, /export (?:async )?function createBuild/);
 });
 
 test('workspace Java world and legacy entries share conversion and export functions', () => {

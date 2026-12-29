@@ -1,0 +1,29 @@
+{
+  "name": "@bewright/bedrock",
+  "version": "0.0.1",
+  "description": "BEWright Bedrock adapter: schedule builds and write generated models through @minecraft/server",
+  "type": "module",
+  "files": [
+    "dist/"
+  ],
+  "exports": {
+    ".": {
+      "bewright-src": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "dependencies": {
+    "@bewright/core": "workspace:*",
+    "@bewright/runtime": "workspace:*"
+  },
+  "peerDependencies": {
+    "@minecraft/server": "2.10.0"
+  },
+  "devDependencies": {
+    "@minecraft/server": "2.10.0"
+  },
+  "engines": {
+    "node": ">=23.6"
+  }
+}
