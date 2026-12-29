@@ -21,8 +21,15 @@ export type ParsedSubchunk =
 const LEGACY_SUBCHUNK_MIN = 1 + 4096 + 2048;
 const LEGACY_SUBCHUNK_MAX = LEGACY_SUBCHUNK_MIN + 4096;
 const MAX_SUBCHUNK_PALETTE = 4096;
+const VALID_SUBCHUNK_BITS_MASK = (1 << 0) | (1 << 1) | (1 << 2) | (1 << 3) | (1 << 4) | (1 << 5) | (1 << 6) | (1 << 8) | (1 << 16);
 
-export function parseSubchunk(value: Buffer): ParsedSubchunk {
+export type ParseSubchunkOptions = {
+  /** Retain raw NBT bytes for each palette entry (default true; set false for read-only scans). */
+  keepRawNbt?: boolean;
+};
+
+export function parseSubchunk(value: Buffer, options?: ParseSubchunkOptions): ParsedSubchunk {
+  const keepRawNbt = options?.keepRawNbt ?? true;
   if (value.length === 0) return { kind: 'raw', version: undefined };
   const version = value[0]!;
   if (version === 0 || (version >= 2 && version <= 7)) {
@@ -31,7 +38,7 @@ export function parseSubchunk(value: Buffer): ParsedSubchunk {
     return { kind: 'raw', version };
   }
   if (version === 1) {
-    const storages = tryParseStorages(value, 1, 1);
+    const storages = tryParseStorages(value, 1, 1, keepRawNbt);
     if (storages) return { kind: 'paletted', version, storages };
     return { kind: 'raw', version };
   }
@@ -40,7 +47,7 @@ export function parseSubchunk(value: Buffer): ParsedSubchunk {
     if (storageCount === undefined) return { kind: 'raw', version };
     const offsets = version === 9 ? [3, 2] : [2];
     for (const offset of offsets) {
-      const storages = tryParseStorages(value, offset, storageCount);
+      const storages = tryParseStorages(value, offset, storageCount, keepRawNbt);
       if (storages) return { kind: 'paletted', version, storages };
     }
     return { kind: 'raw', version };
@@ -52,6 +59,7 @@ function tryParseStorages(
   bytes: Buffer,
   startOffset: number,
   storageCount: number,
+  keepRawNbt: boolean,
 ): ParsedBlockStorage[] | undefined {
   try {
     let offset = startOffset;
@@ -60,7 +68,7 @@ function tryParseStorages(
       if (offset >= bytes.length) return undefined;
       const header = bytes[offset++]!;
       const bits = header >> 1;
-      if (![0, 1, 2, 3, 4, 5, 6, 8, 16].includes(bits)) return undefined;
+      if (bits > 16 || ((1 << bits) & VALID_SUBCHUNK_BITS_MASK) === 0) return undefined;
       const wordsByteLength = bits === 0 ? 0 : packedWordCount(bits) * 4;
       if (offset + wordsByteLength > bytes.length) return undefined;
       const wordsBytes = bytes.subarray(offset, offset + wordsByteLength);
@@ -76,7 +84,7 @@ function tryParseStorages(
       const palette: BedrockPaletteState[] = [];
       for (let index = 0; index < paletteLength; index++) {
         if (offset >= bytes.length) return undefined;
-        const parsed = parsePaletteStateNbt(bytes, offset);
+        const parsed = parsePaletteStateNbt(bytes, offset, keepRawNbt);
         palette.push(parsed.entry);
         offset += parsed.consumed;
       }
@@ -141,28 +149,53 @@ export function encodePaletteLayer(
   indices: Uint16Array,
 ): Buffer {
   const bits = bitsPerPaletteIndex(palette.length);
-  const chunks: Buffer[] = [];
-  chunks.push(Buffer.from([bits << 1]));
-  if (bits > 0) {
-    const valuesPerWord = Math.trunc(32 / bits);
-    const mask = (1 << bits) - 1;
-    const wordCount = packedWordCount(bits);
-    const words = Buffer.allocUnsafe(wordCount * 4);
-    const values = new Uint32Array(wordCount);
-    for (let index = 0; index < BLOCKS_PER_SUBCHUNK; index++) {
-      const value = indices[index]!;
+  const paletteBuffers = new Array<Buffer>(palette.length);
+  let paletteBytes = 0;
+  for (let i = 0; i < palette.length; i++) {
+    const nbt = canonicalPaletteStateNbt(palette[i]!);
+    paletteBuffers[i] = nbt;
+    paletteBytes += nbt.length;
+  }
+  if (bits === 0) {
+    const out = Buffer.allocUnsafe(1 + paletteBytes);
+    out[0] = 0;
+    let offset = 1;
+    for (let i = 0; i < paletteBuffers.length; i++) {
+      const nbt = paletteBuffers[i]!;
+      nbt.copy(out, offset);
+      offset += nbt.length;
+    }
+    return out;
+  }
+  const valuesPerWord = Math.trunc(32 / bits);
+  const mask = (1 << bits) - 1;
+  const wordCount = packedWordCount(bits);
+  const wordsByteLength = wordCount * 4;
+  const out = Buffer.allocUnsafe(1 + wordsByteLength + 4 + paletteBytes);
+  out[0] = bits << 1;
+  let offset = 1;
+  let cell = 0;
+  for (let w = 0; w < wordCount; w++) {
+    let word = 0;
+    let shift = 0;
+    for (let slot = 0; slot < valuesPerWord && cell < BLOCKS_PER_SUBCHUNK; slot++) {
+      const value = indices[cell++]!;
       if (value > mask)
         throw new LevelDbError(`palette index ${value} does not fit ${bits} bits`, 'invalid-argument');
-      values[Math.floor(index / valuesPerWord)]! |= value << ((index % valuesPerWord) * bits);
+      word |= value << shift;
+      shift += bits;
     }
-    for (let index = 0; index < wordCount; index++) words.writeUInt32LE(values[index]! >>> 0, index * 4);
-    chunks.push(words);
-    const paletteLength = Buffer.allocUnsafe(4);
-    paletteLength.writeInt32LE(palette.length);
-    chunks.push(paletteLength);
+    out.writeUInt32LE(word >>> 0, offset);
+    offset += 4;
   }
-  for (const state of palette) chunks.push(canonicalPaletteStateNbt(state));
-  return Buffer.concat(chunks);
+  out.writeInt32LE(palette.length, offset);
+  offset += 4;
+  for (let i = 0; i < paletteBuffers.length; i++) {
+    const nbt = paletteBuffers[i]!;
+    nbt.copy(out, offset);
+    offset += nbt.length;
+  }
+  return out;
 }
 
 export function encodeSubchunkV8(storages: readonly { palette: BedrockPaletteState[]; indices: Uint16Array }[]): Buffer {
@@ -171,10 +204,6 @@ export function encodeSubchunkV8(storages: readonly { palette: BedrockPaletteSta
   const chunks: Buffer[] = [Buffer.from([SUBCHUNK_FORMAT_VERSION, storages.length])];
   for (const storage of storages) chunks.push(encodePaletteLayer(storage.palette, storage.indices));
   return Buffer.concat(chunks);
-}
-
-export function decodedSubchunkIndices(storage: ParsedBlockStorage, x: number, y: number, z: number): number {
-  return storage.indices[x * 256 + z * 16 + y] ?? 0;
 }
 
 export function subchunkBlockAt(storage: ParsedBlockStorage | undefined, x: number, y: number, z: number): BedrockPaletteState | undefined {

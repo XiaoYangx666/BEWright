@@ -436,7 +436,6 @@ async function placeDirectPayload(
   const world = await validateWorldDirectory(options.world);
   const dimension = options.dimension ?? 0;
   if (!Number.isInteger(dimension)) throw new Error('dimension must be an integer');
-  let backupPath: string | undefined;
   const commonOptions = {
     world,
     dimension,
@@ -449,10 +448,8 @@ async function placeDirectPayload(
   };
   if (options.expected) {
     await checkExpectedInWorld(world, dimension, options.expected.structure, options.expected.region);
-    backupPath = await prepareBackup(world, options);
-  } else {
-    backupPath = await prepareBackup(world, options);
   }
+  const backupPath = await prepareBackup(world, options);
   const result = payload.columns
     ? await writeColumnStreamToWorld({ ...commonOptions, columns: payload.columns })
     : await writeCellsToWorld({ ...commonOptions, cells: payload.cells! });

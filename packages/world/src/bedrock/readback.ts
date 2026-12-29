@@ -66,7 +66,7 @@ function palettedStorageOrThrow(
     }
     return undefined;
   }
-  const parsed = parseSubchunk(recordValue);
+  const parsed = parseSubchunk(recordValue, { keepRawNbt: false });
   if (parsed.kind !== 'paletted')
     throw new LevelDbError(
       `unsupported subchunk format ${parsed.kind} at chunk ${pos.x},${pos.z} subchunk ${subY}`,
@@ -102,13 +102,14 @@ function readRegionIntoStructure(
         if (entry.name === 'minecraft:air') return 0;
         return structure.intern(stateFromPaletteState(entry));
       });
+      if (storage.bits === 0 && stateIds[0] === 0) continue;
       for (let x = xStart; x < xEnd; x++) {
         const localX = x - chunkMinX;
+        const baseX = localX * 256;
         for (let z = zStart; z < zEnd; z++) {
-          const localZ = z - chunkMinZ;
+          const baseXZ = baseX + (z - chunkMinZ) * 16;
           for (let y = yStart; y < yEnd; y++) {
-            const localY = y - subY * 16;
-            const paletteIndex = storage.indices[localX * 256 + localZ * 16 + localY];
+            const paletteIndex = storage.indices[baseXZ + (y - subY * 16)];
             if (paletteIndex === undefined) continue;
             const id = stateIds[paletteIndex];
             if (id === undefined)
@@ -131,10 +132,12 @@ export async function readWorldBlocks(world: string, regions: readonly Box[], di
   const blocks = new Structure(false);
   if (regions.length === 0) return blocks;
   const path = await validateWorldDirectory(world);
-  const tiles = readbackTiles(regions);
   const db = LevelDb.open(join(path, 'db'), { readOnly: true });
   try {
-    for (const tile of tiles) readRegionIntoStructure(db, blocks, tile, dimension);
+    for (const region of regions) {
+      assertBox(region);
+      readRegionIntoStructure(db, blocks, region, dimension);
+    }
   } finally {
     db.close();
   }
@@ -197,6 +200,7 @@ function readRegionRaw(db: LevelDb, region: Box, dimension: number): RawRegionDa
         }
         return id;
       });
+      if (storage.bits === 0 && mapped[0] === 0) continue;
       for (let x = xStart; x < xEnd; x++) {
         const localX = x - chunkMinX;
         const outX = x - region.min[0];

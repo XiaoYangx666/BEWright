@@ -411,46 +411,50 @@ export class LevelDb {
       sequence: bigint;
       type: number;
       value?: Buffer;
-      readValue?: () => Buffer;
+      walEntry?: Extract<WalEntryMeta, { deleted: false }>;
     };
     type Cursor = () => ScanEntry | undefined;
     const cursors: Cursor[] = [];
 
-    const overlayKeys = this.sortedOverlayKeys();
-    let overlayIndex = lowerBoundStrings(overlayKeys, startString);
-    cursors.push(() => {
-      while (overlayIndex < overlayKeys.length) {
-        const encoded = overlayKeys[overlayIndex++]!;
-        if (endString !== undefined && encoded >= endString) return undefined;
-        if (startString !== undefined && encoded < startString) continue;
-        const entry = this.overlay.get(encoded)!;
-        return {
-          key: Buffer.from(encoded, 'latin1'),
-          sequence: entry.sequence,
-          type: entry.deleted ? 0 : 1,
-          value: entry.deleted ? undefined : entry.value,
-        };
-      }
-      return undefined;
-    });
+    if (this.overlay.size > 0) {
+      const overlayKeys = this.sortedOverlayKeys();
+      let overlayIndex = lowerBoundStrings(overlayKeys, startString);
+      cursors.push(() => {
+        while (overlayIndex < overlayKeys.length) {
+          const encoded = overlayKeys[overlayIndex++]!;
+          if (endString !== undefined && encoded >= endString) return undefined;
+          if (startString !== undefined && encoded < startString) continue;
+          const entry = this.overlay.get(encoded)!;
+          return {
+            key: Buffer.from(encoded, 'latin1'),
+            sequence: entry.sequence,
+            type: entry.deleted ? 0 : 1,
+            value: entry.deleted ? undefined : entry.value,
+          };
+        }
+        return undefined;
+      });
+    }
 
-    const walKeys = this.sortedWalKeys();
-    let walIndex = lowerBoundStrings(walKeys, startString);
-    cursors.push(() => {
-      while (walIndex < walKeys.length) {
-        const encoded = walKeys[walIndex++]!;
-        if (endString !== undefined && encoded >= endString) return undefined;
-        if (startString !== undefined && encoded < startString) continue;
-        const entry = this.walEntries.get(encoded)!;
-        return {
-          key: Buffer.from(encoded, 'latin1'),
-          sequence: entry.sequence,
-          type: entry.deleted ? 0 : 1,
-          readValue: entry.deleted ? undefined : () => this.readWalValue(entry),
-        };
-      }
-      return undefined;
-    });
+    if (this.walEntries.size > 0) {
+      const walKeys = this.sortedWalKeys();
+      let walIndex = lowerBoundStrings(walKeys, startString);
+      cursors.push(() => {
+        while (walIndex < walKeys.length) {
+          const encoded = walKeys[walIndex++]!;
+          if (endString !== undefined && encoded >= endString) return undefined;
+          if (startString !== undefined && encoded < startString) continue;
+          const entry = this.walEntries.get(encoded)!;
+          return {
+            key: Buffer.from(encoded, 'latin1'),
+            sequence: entry.sequence,
+            type: entry.deleted ? 0 : 1,
+            walEntry: entry.deleted ? undefined : entry,
+          };
+        }
+        return undefined;
+      });
+    }
 
     for (const table of this.tables) {
       const info = this.manifest.tables.get(table.number);
@@ -483,7 +487,7 @@ export class LevelDb {
         current[index] = cursors[index]!();
       }
       if (best && best.type === 1) {
-        const value = best.value ?? best.readValue?.();
+        const value = best.value ?? (best.walEntry ? this.readWalValue(best.walEntry) : undefined);
         if (value !== undefined) {
           emitted++;
           if (visitor(minKey, value) === false) break;

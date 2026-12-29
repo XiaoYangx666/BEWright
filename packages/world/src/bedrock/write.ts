@@ -139,9 +139,10 @@ function parseExistingSubchunkStorages(
   record: RawChunkRecord | undefined,
   pos: ChunkPosKey,
   subY: number,
+  keepRawNbt = true,
 ): ParsedBlockStorage[] | undefined {
   if (!record) return undefined;
-  const parsed = parseSubchunk(record.value);
+  const parsed = parseSubchunk(record.value, keepRawNbt ? undefined : { keepRawNbt: false });
   if (parsed.kind !== 'paletted')
     throw new LevelDbError(
       `unsupported subchunk format ${parsed.kind} at chunk ${pos.x},${pos.z} subchunk ${subY}`,
@@ -384,13 +385,54 @@ const AIR_PALETTE_STATE: BedrockPaletteState = (() => {
   return entry;
 })();
 
+const EMPTY_LAYER: AccLayer = {
+  primary: new Int16Array(BLOCKS_PER_SUBCHUNK).fill(-1),
+  secondary: new Int16Array(BLOCKS_PER_SUBCHUNK).fill(-1),
+};
+
+const EMPTY_NON_AIR = new Uint8Array(BLOCKS_PER_SUBCHUNK);
+
+const EMPTY_SUBCHUNK_V8: BuiltSubchunk = (() => {
+  const layerBytes = encodePaletteLayer([AIR_PALETTE_STATE], new Uint16Array(BLOCKS_PER_SUBCHUNK));
+  const bytes = Buffer.allocUnsafe(2 + layerBytes.length);
+  bytes[0] = 8;
+  bytes[1] = 1;
+  layerBytes.copy(bytes, 2);
+  return { bytes, primaryNonAir: EMPTY_NON_AIR, secondaryNonAir: undefined };
+})();
+
+const SCRATCH_PRIMARY_INDICES = new Uint16Array(BLOCKS_PER_SUBCHUNK);
+const SCRATCH_SECONDARY_INDICES = new Uint16Array(BLOCKS_PER_SUBCHUNK);
+let payloadStamp = 0;
+let payloadStampTable = new Int32Array(256);
+let payloadLocalTable = new Uint16Array(256);
+
+function ensurePayloadLookup(size: number) {
+  if (size <= payloadStampTable.length) return;
+  let next = payloadStampTable.length;
+  while (next < size) next *= 2;
+  payloadStampTable = new Int32Array(next);
+  payloadLocalTable = new Uint16Array(next);
+  payloadStamp = 0;
+}
+
+function nextPayloadStamp(): number {
+  payloadStamp++;
+  if (payloadStamp >= 0x7fffffff) {
+    payloadStampTable.fill(0);
+    payloadStamp = 1;
+  }
+  return payloadStamp;
+}
+
 function buildSubchunk(
-  accumulator: AccChunk,
-  subY: number,
   layer: AccLayer,
   palette: readonly BedrockPaletteState[],
   existingStorages: ParsedBlockStorage[] | undefined,
 ): BuiltSubchunk {
+  if (layer === EMPTY_LAYER && !existingStorages) return EMPTY_SUBCHUNK_V8;
+  ensurePayloadLookup(palette.length);
+  const stamp = nextPayloadStamp();
   const primaryExisting = existingStorages?.[0];
   const secondaryExisting = existingStorages?.[1];
   const primaryPalette: BedrockPaletteState[] = [AIR_PALETTE_STATE];
@@ -404,11 +446,12 @@ function buildSubchunk(
       }
     }
   }
-  const payloadMap = new Map<number, number>();
-  const primaryIndices = new Uint16Array(BLOCKS_PER_SUBCHUNK);
+  const primaryIndices = SCRATCH_PRIMARY_INDICES;
   const primaryNonAir = new Uint8Array(BLOCKS_PER_SUBCHUNK);
+  const primaryLayer = layer.primary;
+  const existingPrimaryIndices = primaryExisting?.indices;
   for (let cell = 0; cell < BLOCKS_PER_SUBCHUNK; cell++) {
-    const payloadIndex = layer.primary[cell]!;
+    const payloadIndex = primaryLayer[cell]!;
     if (payloadIndex > 0) {
       const entry = palette[payloadIndex];
       if (!entry)
@@ -416,29 +459,34 @@ function buildSubchunk(
       if (isAirState(entry)) {
         primaryIndices[cell] = 0;
       } else {
-        let local = payloadMap.get(payloadIndex);
-        if (local === undefined) {
+        let local: number;
+        if (payloadStampTable[payloadIndex] === stamp) {
+          local = payloadLocalTable[payloadIndex]!;
+        } else {
           local = primaryPalette.length;
           primaryPalette.push(entry);
-          payloadMap.set(payloadIndex, local);
+          payloadStampTable[payloadIndex] = stamp;
+          payloadLocalTable[payloadIndex] = local;
         }
         primaryIndices[cell] = local;
         primaryNonAir[cell] = 1;
       }
-    } else {
-      const existingIndex = primaryExisting?.indices[cell];
-      const mapped = existingIndex === undefined ? 0 : (primaryMap[existingIndex] ?? 0);
+    } else if (existingPrimaryIndices !== undefined) {
+      const mapped = primaryMap[existingPrimaryIndices[cell]!] ?? 0;
       primaryIndices[cell] = mapped;
-      primaryNonAir[cell] = primaryPalette[mapped] !== undefined && !isAirState(primaryPalette[mapped]!) ? 1 : 0;
+      if (mapped !== 0) primaryNonAir[cell] = 1;
+    } else {
+      primaryIndices[cell] = 0;
     }
   }
 
   const existingSecondaryUsed =
     secondaryExisting !== undefined && secondaryExisting.palette.some((state) => !isAirState(state));
   let payloadSecondaryNonAir = false;
-  if (!existingSecondaryUsed) {
+  if (!existingSecondaryUsed && layer !== EMPTY_LAYER) {
+    const secondaryLayer = layer.secondary;
     for (let cell = 0; cell < BLOCKS_PER_SUBCHUNK; cell++) {
-      const payloadIndex = layer.secondary[cell]!;
+      const payloadIndex = secondaryLayer[cell]!;
       if (payloadIndex > 0) {
         const entry = palette[payloadIndex];
         if (entry && !isAirState(entry)) {
@@ -452,6 +500,7 @@ function buildSubchunk(
   let secondaryBytes: Buffer | undefined;
   let secondaryNonAir: Uint8Array | undefined;
   if (useSecondary) {
+    const secStamp = nextPayloadStamp();
     const secondaryPalette: BedrockPaletteState[] = [AIR_PALETTE_STATE];
     const secondaryMap: number[] = [];
     if (secondaryExisting) {
@@ -463,11 +512,12 @@ function buildSubchunk(
         }
       }
     }
-    const secondaryPayloadMap = new Map<number, number>();
-    const secondaryIndices = new Uint16Array(BLOCKS_PER_SUBCHUNK);
+    const secondaryIndices = SCRATCH_SECONDARY_INDICES;
     secondaryNonAir = new Uint8Array(BLOCKS_PER_SUBCHUNK);
+    const secondaryLayer = layer.secondary;
+    const existingSecondaryIndices = secondaryExisting?.indices;
     for (let cell = 0; cell < BLOCKS_PER_SUBCHUNK; cell++) {
-      const payloadIndex = layer.secondary[cell]!;
+      const payloadIndex = secondaryLayer[cell]!;
       if (payloadIndex === 0) {
         secondaryIndices[cell] = 0;
       } else if (payloadIndex > 0) {
@@ -475,41 +525,35 @@ function buildSubchunk(
         if (!entry) throw new LevelDbError(`invalid secondary palette index ${payloadIndex}`, 'invalid-argument');
         if (isAirState(entry)) secondaryIndices[cell] = 0;
         else {
-          let local = secondaryPayloadMap.get(payloadIndex);
-          if (local === undefined) {
+          let local: number;
+          if (payloadStampTable[payloadIndex] === secStamp) {
+            local = payloadLocalTable[payloadIndex]!;
+          } else {
             local = secondaryPalette.length;
             secondaryPalette.push(entry);
-            secondaryPayloadMap.set(payloadIndex, local);
+            payloadStampTable[payloadIndex] = secStamp;
+            payloadLocalTable[payloadIndex] = local;
           }
           secondaryIndices[cell] = local;
           secondaryNonAir[cell] = 1;
         }
-      } else {
-        const existingIndex = secondaryExisting?.indices[cell];
-        const mapped = existingIndex === undefined ? 0 : (secondaryMap[existingIndex] ?? 0);
+      } else if (existingSecondaryIndices !== undefined) {
+        const mapped = secondaryMap[existingSecondaryIndices[cell]!] ?? 0;
         secondaryIndices[cell] = mapped;
-        secondaryNonAir[cell] = secondaryPalette[mapped] !== undefined && !isAirState(secondaryPalette[mapped]!) ? 1 : 0;
+        if (mapped !== 0) secondaryNonAir[cell] = 1;
+      } else {
+        secondaryIndices[cell] = 0;
       }
     }
-    secondaryBytes = encodePaletteLayerForSubchunk(secondaryPalette, secondaryIndices);
+    secondaryBytes = encodePaletteLayer(secondaryPalette, secondaryIndices);
   }
-  const primaryBytes = encodePaletteLayerForSubchunk(primaryPalette, primaryIndices);
-  const bytes = Buffer.concat([
-    Buffer.from([8, useSecondary ? 2 : 1]),
-    primaryBytes,
-    ...(secondaryBytes ? [secondaryBytes] : []),
-  ]);
-  void accumulator;
-  void subY;
+  const primaryBytes = encodePaletteLayer(primaryPalette, primaryIndices);
+  const bytes = Buffer.allocUnsafe(2 + primaryBytes.length + (secondaryBytes?.length ?? 0));
+  bytes[0] = 8;
+  bytes[1] = useSecondary ? 2 : 1;
+  primaryBytes.copy(bytes, 2);
+  if (secondaryBytes) secondaryBytes.copy(bytes, 2 + primaryBytes.length);
   return { bytes, primaryNonAir, secondaryNonAir };
-}
-
-function encodePaletteLayerForSubchunk(
-  palette: readonly BedrockPaletteState[],
-  indices: Uint16Array,
-): Buffer {
-  // Kept local to avoid exporting an internal helper from subchunk.ts.
-  return encodePaletteLayer(palette, indices);
 }
 
 function compareAccumulatorAgainst(
@@ -519,10 +563,11 @@ function compareAccumulatorAgainst(
   stats: AnalysisAccumulator,
   exact: boolean,
   existingCache: Map<number, ParsedBlockStorage[] | undefined>,
+  keepRawNbt = true,
 ) {
   for (const subY of [...accumulator.layers.keys()].sort((a, b) => a - b)) {
     const layer = accumulator.layers.get(subY)!;
-    const existing = getExistingStorages(records, existingCache, subY);
+    const existing = getExistingStorages(records, existingCache, subY, keepRawNbt);
     for (let cell = 0; cell < BLOCKS_PER_SUBCHUNK; cell++) {
       const payloadIndex = layer.primary[cell]!;
       if (payloadIndex < 0) continue;
@@ -548,10 +593,11 @@ function getExistingStorages(
   records: ChunkRecords,
   cache: Map<number, ParsedBlockStorage[] | undefined>,
   subY: number,
+  keepRawNbt = true,
 ): ParsedBlockStorage[] | undefined {
   if (cache.has(subY)) return cache.get(subY);
   const record = records.subchunks.get(subY);
-  const parsed = parseExistingSubchunkStorages(record, records.pos, subY);
+  const parsed = parseExistingSubchunkStorages(record, records.pos, subY, keepRawNbt);
   if (!parsed && chunkHasLegacyTerrain(records))
     throw new LevelDbError(
       `unsupported legacy terrain chunk ${records.pos.x},${records.pos.z} at subchunk ${subY}`,
@@ -573,7 +619,7 @@ function existingCellNonAir(
   return storages.length > 1 && storageNonAir(storages[1], cell);
 }
 
-const COLUMN_BATCH_SIZE = 16;
+const COLUMN_BATCH_SIZE = 64;
 
 export type StreamingCellEmitter = (
   x: number,
@@ -678,12 +724,9 @@ function processChunkColumn(state: ColumnWriteState, accumulator: AccChunk) {
     : Array.from({ length: layerMax - layerMin + 1 }, (_, index) => layerMin + index);
   const built = new Map<number, BuiltSubchunk>();
   for (const subY of layerKeys) {
-    const layer = accumulator.layers.get(subY) ?? {
-      primary: new Int16Array(BLOCKS_PER_SUBCHUNK).fill(-1),
-      secondary: new Int16Array(BLOCKS_PER_SUBCHUNK).fill(-1),
-    };
+    const layer = accumulator.layers.get(subY) ?? EMPTY_LAYER;
     const existing = getExistingStorages(records, existingCache, subY);
-    const builtSubchunk = buildSubchunk(accumulator, subY, layer, palette, existing);
+    const builtSubchunk = buildSubchunk(layer, palette, existing);
     built.set(subY, builtSubchunk);
     pendingOps.push({
       type: 'put',
@@ -697,13 +740,7 @@ function processChunkColumn(state: ColumnWriteState, accumulator: AccChunk) {
   const data2d = records.byTag.get(ChunkTag.Data2D) ?? records.byTag.get(ChunkTag.Data2DLegacy);
   const biomeRecord = data3d ?? data2d;
   const biomeTag = data3d ? ChunkTag.Data3D : data2d ? data2d.tag : ChunkTag.Data3D;
-  const versionKind: 'new' | 'old' = data3d
-    ? 'new'
-    : data2d
-      ? 'old'
-      : records.byTag.get(ChunkTag.Data3D)
-        ? 'new'
-        : 'new';
+  const versionKind: 'new' | 'old' = data2d && !data3d ? 'old' : 'new';
   let biomeParsed = biomeRecord ? parseBiome(biomeTag, biomeRecord.value) : undefined;
   const heightMap = biomeParsed?.heightMap ?? new Int16Array(256);
   const [minY, maxY] = yRange(dimension, versionKind);
@@ -715,13 +752,17 @@ function processChunkColumn(state: ColumnWriteState, accumulator: AccChunk) {
     for (let localX = 0; localX < 16; localX++) {
       const column = localZ * 16 + localX;
       if (!accumulator.touched[column]) continue;
+      const baseXZ = localX * 256 + localZ * 16;
       let found: number | undefined;
       for (let subY = maxSub; subY >= minSub && found === undefined; subY--) {
         const builtSubchunk = built.get(subY);
         if (builtSubchunk) {
+          if (builtSubchunk.primaryNonAir === EMPTY_NON_AIR && !builtSubchunk.secondaryNonAir) continue;
+          const pNonAir = builtSubchunk.primaryNonAir;
+          const sNonAir = builtSubchunk.secondaryNonAir;
           for (let localY = 15; localY >= 0; localY--) {
-            const cell = localX * 256 + localZ * 16 + localY;
-            if (builtSubchunk.primaryNonAir[cell] === 1 || builtSubchunk.secondaryNonAir?.[cell] === 1) {
+            const cell = baseXZ + localY;
+            if (pNonAir[cell] === 1 || sNonAir?.[cell] === 1) {
               found = subY * 16 + localY;
               break;
             }
@@ -731,8 +772,7 @@ function processChunkColumn(state: ColumnWriteState, accumulator: AccChunk) {
         if (!hasRecordedSubchunks && !legacyTerrain) continue;
         if (!records.subchunks.has(subY) && !legacyTerrain) continue;
         for (let localY = 15; localY >= 0; localY--) {
-          const cell = localX * 256 + localZ * 16 + localY;
-          if (existingCellNonAir(records, existingCache, subY, cell)) {
+          if (existingCellNonAir(records, existingCache, subY, baseXZ + localY)) {
             found = subY * 16 + localY;
             break;
           }
@@ -928,7 +968,7 @@ export async function verifyWrittenCells(options: {
     for (const accumulator of columns) {
       const records = readChunkRecords(db, accumulator.pos);
       const cache = new Map<number, ParsedBlockStorage[] | undefined>();
-      compareAccumulatorAgainst(records, accumulator, options.palette, stats, true, cache);
+      compareAccumulatorAgainst(records, accumulator, options.palette, stats, true, cache, false);
     }
     return stats.finish();
   } finally {
@@ -955,7 +995,7 @@ export async function verifyColumnStreamInWorld(options: {
       if (accumulator.layers.size === 0) continue;
       const records = readChunkRecords(db, accumulator.pos);
       const cache = new Map<number, ParsedBlockStorage[] | undefined>();
-      compareAccumulatorAgainst(records, accumulator, options.palette, stats, true, cache);
+      compareAccumulatorAgainst(records, accumulator, options.palette, stats, true, cache, false);
     }
     return stats.finish();
   } finally {
@@ -982,7 +1022,7 @@ export async function analyzeColumnStreamInWorld(options: {
       if (accumulator.layers.size === 0) continue;
       const records = readChunkRecords(db, accumulator.pos);
       const cache = new Map<number, ParsedBlockStorage[] | undefined>();
-      compareAccumulatorAgainst(records, accumulator, options.palette, stats, false, cache);
+      compareAccumulatorAgainst(records, accumulator, options.palette, stats, false, cache, false);
     }
     return stats.finish();
   } finally {
@@ -1093,7 +1133,7 @@ export async function checkExpectedInWorld(
       else {
         const record = entry.records.subchunks.get(subY);
         if (record) {
-          const sub = parseSubchunk(record.value);
+          const sub = parseSubchunk(record.value, { keepRawNbt: false });
           if (sub.kind !== 'paletted')
             throw new Error('deployment requires modern paletted subchunks');
           if (sub.storages.length > 2)

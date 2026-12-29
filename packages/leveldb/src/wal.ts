@@ -14,7 +14,6 @@ import {
   VALUE_TYPE_DELETION,
   VALUE_TYPE_VALUE,
   crc32cUpdate,
-  maskedCrc32c,
 } from './coding.js';
 import { LevelDbError } from './errors.js';
 
@@ -35,12 +34,32 @@ export type WriteBatchOp =
   | { type: 'put'; key: Buffer; value: Buffer }
   | { type: 'delete'; key: Buffer };
 
+const TYPE_BYTE_SCRATCH = Buffer.allocUnsafe(1);
+
 function physicalCrc(type: number, payload: Buffer): number {
-  return maskedCrc32c([Buffer.from([type]), payload]);
+  TYPE_BYTE_SCRATCH[0] = type;
+  let crc = crc32cUpdate(0xffffffff, TYPE_BYTE_SCRATCH);
+  crc = crc32cUpdate(crc, payload);
+  crc = (crc ^ 0xffffffff) >>> 0;
+  return (((crc >>> 15) | (crc << 17)) + 0xa282ead8) >>> 0;
+}
+
+function varint32Size(value: number): number {
+  let n = value >>> 0;
+  if (n < 0x80) return 1;
+  if (n < 0x4000) return 2;
+  if (n < 0x200000) return 3;
+  if (n < 0x10000000) return 4;
+  return 5;
 }
 
 export function encodeWriteBatch(sequence: bigint, ops: readonly WriteBatchOp[]): Buffer {
-  const writer = new BufferWriter();
+  let capacity = 12;
+  for (const op of ops) {
+    capacity += 1 + varint32Size(op.key.length) + op.key.length;
+    if (op.type === 'put') capacity += varint32Size(op.value.length) + op.value.length;
+  }
+  const writer = new BufferWriter(capacity);
   writer.u64(sequence);
   writer.u32(ops.length);
   for (const op of ops) {
@@ -292,7 +311,7 @@ export function readLogRecords(
       throw new LevelDbError('corrupt database: log record payload is truncated', 'corrupt', { path });
     const payload = buffer.subarray(pos, pos + length);
     pos += length;
-    if (verify && maskedCrc32c([Buffer.from([type]), payload]) !== checksum)
+    if (verify && physicalCrc(type, payload) !== checksum)
       throw new LevelDbError('corrupt database: log record checksum mismatch', 'corrupt', { path });
     if (type === FULL_TYPE) {
       if (scratch)
@@ -321,11 +340,27 @@ export function readLogRecords(
   return records;
 }
 
+const ZERO_PADDING = Buffer.alloc(HEADER_SIZE);
+
 /** Append logical records to a LevelDB log file using the physical 32 KiB block format. */
 export function appendLogRecords(path: string, records: readonly Buffer[], sync = false): void {
   const fd = existsSync(path) ? openSync(path, 'a') : openSync(path, 'w');
   try {
     let size = Number(fstatSync(fd).size);
+    const outParts: Buffer[] = [];
+    let outBytes = 0;
+    const flushChunk = () => {
+      if (outParts.length === 0) return;
+      if (outParts.length === 1) {
+        writeAll(fd, outParts[0]!, 0, outParts[0]!.length);
+      } else {
+        const merged = Buffer.concat(outParts, outBytes);
+        writeAll(fd, merged, 0, merged.length);
+      }
+      outParts.length = 0;
+      outBytes = 0;
+    };
+    const FLUSH_THRESHOLD = 256 * 1024;
     for (const record of records) {
       let offset = 0;
       let begin = true;
@@ -333,8 +368,9 @@ export function appendLogRecords(path: string, records: readonly Buffer[], sync 
         const blockOffset = size % BLOCK_SIZE;
         const leftover = BLOCK_SIZE - blockOffset;
         if (leftover < HEADER_SIZE) {
-          const padding = Buffer.alloc(leftover);
-          writeAll(fd, padding, 0, padding.length);
+          const padding = ZERO_PADDING.subarray(0, leftover);
+          outParts.push(padding);
+          outBytes += padding.length;
           size += padding.length;
         }
         const blockRemaining = BLOCK_SIZE - (size % BLOCK_SIZE);
@@ -347,13 +383,19 @@ export function appendLogRecords(path: string, records: readonly Buffer[], sync 
         header.writeUInt32LE(physicalCrc(type, payload), 0);
         header.writeUInt16LE(fragmentLength, 4);
         header[6] = type;
-        writeAll(fd, header, 0, HEADER_SIZE);
-        if (payload.length) writeAll(fd, payload, 0, payload.length);
+        outParts.push(header);
+        outBytes += HEADER_SIZE;
+        if (payload.length) {
+          outParts.push(payload);
+          outBytes += payload.length;
+        }
         size += HEADER_SIZE + payload.length;
         offset += fragmentLength;
         begin = false;
+        if (outBytes >= FLUSH_THRESHOLD) flushChunk();
       } while (offset < record.length || begin);
     }
+    flushChunk();
     if (sync) fsyncSync(fd);
   } finally {
     closeSync(fd);

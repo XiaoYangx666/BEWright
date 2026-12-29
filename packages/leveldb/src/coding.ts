@@ -99,49 +99,79 @@ function emit(out: number[] | BufferWriter, byte: number) {
 }
 
 export class BufferWriter {
-  private readonly chunks: Buffer[] = [];
-  private byteBuffer = Buffer.allocUnsafe(1);
+  private buf: Buffer;
+  private len = 0;
+
+  constructor(initialCapacity = 256) {
+    this.buf = Buffer.allocUnsafe(Math.max(16, initialCapacity));
+  }
+
+  private ensure(extra: number) {
+    const needed = this.len + extra;
+    if (needed <= this.buf.length) return;
+    let next = this.buf.length * 2;
+    while (next < needed) next *= 2;
+    const grown = Buffer.allocUnsafe(next);
+    this.buf.copy(grown, 0, 0, this.len);
+    this.buf = grown;
+  }
 
   byte(value: number) {
-    this.byteBuffer[0] = value & 0xff;
-    this.chunks.push(Buffer.from(this.byteBuffer));
+    this.ensure(1);
+    this.buf[this.len++] = value & 0xff;
   }
 
   varint32(value: number) {
-    putVarint32(value, this);
+    let remaining = value >>> 0;
+    this.ensure(5);
+    while (remaining >= 0x80) {
+      this.buf[this.len++] = (remaining & 0x7f) | 0x80;
+      remaining >>>= 7;
+    }
+    this.buf[this.len++] = remaining;
   }
 
   varint64(value: bigint) {
-    putVarint64(value, this);
+    let remaining = value;
+    this.ensure(10);
+    while (remaining >= 0x80n) {
+      this.buf[this.len++] = Number(remaining & 0x7fn) | 0x80;
+      remaining >>= 7n;
+    }
+    this.buf[this.len++] = Number(remaining);
   }
 
   lengthPrefixed(value: Buffer) {
     this.varint32(value.length);
-    this.push(value);
+    if (value.length) {
+      this.ensure(value.length);
+      value.copy(this.buf, this.len);
+      this.len += value.length;
+    }
   }
 
   buffer(value: Buffer) {
-    this.push(value);
+    if (value.length) {
+      this.ensure(value.length);
+      value.copy(this.buf, this.len);
+      this.len += value.length;
+    }
   }
 
   u32(value: number) {
-    const buffer = Buffer.allocUnsafe(4);
-    buffer.writeUInt32LE(value >>> 0);
-    this.push(buffer);
+    this.ensure(4);
+    this.buf.writeUInt32LE(value >>> 0, this.len);
+    this.len += 4;
   }
 
   u64(value: bigint) {
-    const buffer = Buffer.allocUnsafe(8);
-    buffer.writeBigUInt64LE(BigInt.asUintN(64, value));
-    this.push(buffer);
-  }
-
-  private push(value: Buffer) {
-    if (value.length) this.chunks.push(value);
+    this.ensure(8);
+    this.buf.writeBigUInt64LE(BigInt.asUintN(64, value), this.len);
+    this.len += 8;
   }
 
   finish(): Buffer {
-    return Buffer.concat(this.chunks);
+    return this.buf.subarray(0, this.len);
   }
 }
 

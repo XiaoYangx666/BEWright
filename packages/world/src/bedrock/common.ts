@@ -232,7 +232,11 @@ function tagValueKey(tag: NbtTag): string {
   }
 }
 
-export function parsePaletteStateNbt(bytes: Buffer, offset: number): { entry: BedrockPaletteState; consumed: number } {
+export function parsePaletteStateNbt(
+  bytes: Buffer,
+  offset: number,
+  keepRawNbt = true,
+): { entry: BedrockPaletteState; consumed: number } {
   const decoded = decodeNbtLittle(bytes, offset);
   if (decoded.tag.type !== 'compound')
     throw new LevelDbError('corrupt world: block palette entry must be a compound', 'corrupt');
@@ -248,13 +252,15 @@ export function parsePaletteStateNbt(bytes: Buffer, offset: number): { entry: Be
   if (versionTag?.type === 'int') version = versionTag.value;
   else if (versionTag?.type === 'short') version = versionTag.value;
   else if (versionTag?.type === 'byte') version = versionTag.value;
-  const rawNbt = Buffer.from(bytes.subarray(offset, offset + decoded.bytesConsumed));
+  const rawNbt = keepRawNbt
+    ? Buffer.from(bytes.subarray(offset, offset + decoded.bytesConsumed))
+    : undefined;
   return {
     entry: {
       name: nameTag.value,
       states: statesTag.value,
       version,
-      rawNbt,
+      ...(rawNbt ? { rawNbt } : {}),
     },
     consumed: decoded.bytesConsumed,
   };

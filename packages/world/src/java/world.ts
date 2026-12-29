@@ -17,13 +17,16 @@ export type JavaWorldOptions = {
   seed?: number;
 };
 
-type JavaWorldPayload = {
-  version: 1;
+type JavaWorldMeta = {
   name: string;
   gameVersion: string;
   dataVersion: number;
   seed: number;
   spawn: Vec3;
+};
+
+type JavaWorldPayload = JavaWorldMeta & {
+  version: 1;
   palette: JavaBlockState[];
   blocks: Array<[number, number, number, number]>;
 };
@@ -48,57 +51,82 @@ function validateWorldFolderName(name: string) {
   return name;
 }
 
-function buildJavaWorldPayload(
-  structure: Structure,
+function validateJavaMeta(
   region: Box,
   options: Pick<JavaWorldOptions, 'name' | 'spawn' | 'seed'>,
-): JavaWorldPayload {
+): JavaWorldMeta {
   assertBox(region);
   if (region.min[1] < JAVA_TARGET.minY || region.max[1] > JAVA_TARGET.maxY)
     throw new Error(`Java ${JAVA_TARGET.gameVersion} export Y range is ${JAVA_TARGET.minY}..${JAVA_TARGET.maxY - 1}`);
-  // Connection-typed blocks (fences, walls, bars/panes) get a distinct palette
-  // entry per unique neighbour-derived connection state, so the palette index
-  // alone must not be the key. Otherwise a fence's missing north/east/south/west
-  // defaults to false and every fence appears as an isolated post.
-  const sourceBlocks: Array<[number, number, number, number]> = [];
-  structure.forEach((x, y, z, id) => {
-    sourceBlocks.push([x, y, z, id]);
-  }, region);
-  const palette: JavaBlockState[] = [];
-  const keyIndex = new Map<string, number>();
-  const blocks: Array<[number, number, number, number]> = [];
-  for (const [x, y, z, id] of sourceBlocks) {
-    const state = structure.palette[id];
-    if (!state) throw new Error(`Missing palette state ${id}`);
-    let key = String(id);
-    let java: JavaBlockState | null = null;
-    if (isConnectionBlock(state.name)) {
-      java = toJavaBlockState(state);
-      const props = { ...java.properties };
-      applyConnectionState(structure, state.name, x, y, z, props);
-      java = Object.freeze({ name: java.name, properties: Object.freeze(props) });
-      key = `${id}|${JSON.stringify(java.properties)}`;
-    }
-    let index = keyIndex.get(key);
-    if (index === undefined) {
-      const entry = java ?? toJavaBlockState(state);
-      index = palette.length;
-      keyIndex.set(key, index);
-      palette.push(entry);
-    }
-    blocks.push([x, y, z, index]);
-  }
   const spawn = options.spawn ?? [region.min[0], Math.max(0, region.min[1]), region.min[2]];
   if (![...spawn, options.seed ?? 0].every(Number.isSafeInteger))
     throw new Error('Java world spawn and seed must be safe integers');
   if (!options.name.trim()) throw new Error('Java world name must not be empty');
   return {
-    version: 1,
     name: options.name,
     gameVersion: JAVA_TARGET.gameVersion,
     dataVersion: JAVA_TARGET.dataVersion,
     seed: options.seed ?? 0,
     spawn,
+  };
+}
+
+function createJavaPaletteResolver(structure: Structure) {
+  // Connection-typed blocks (fences, walls, bars/panes) get a distinct palette
+  // entry per unique neighbour-derived connection state, so the palette index
+  // alone must not be the key. Otherwise a fence's missing north/east/south/west
+  // defaults to false and every fence appears as an isolated post.
+  const palette: JavaBlockState[] = [];
+  const keyIndex = new Map<string, number>();
+  const baseById = new Map<number, JavaBlockState>();
+  const plainIndexById = new Map<number, number>();
+  const connectionById = new Map<number, boolean>();
+  const resolve = (id: number, x: number, y: number, z: number): number => {
+    const isConn = connectionById.get(id);
+    if (isConn === false) return plainIndexById.get(id)!;
+    const state = structure.palette[id];
+    if (!state) throw new Error(`Missing palette state ${id}`);
+    if (isConn === undefined) {
+      const conn = isConnectionBlock(state.name);
+      connectionById.set(id, conn);
+      if (!conn) {
+        const entry = toJavaBlockState(state);
+        const index = palette.length;
+        palette.push(entry);
+        plainIndexById.set(id, index);
+        return index;
+      }
+      baseById.set(id, toJavaBlockState(state));
+    }
+    const base = baseById.get(id)!;
+    const props = { ...base.properties };
+    applyConnectionState(structure, state.name, x, y, z, props);
+    const key = `${id}|${JSON.stringify(props)}`;
+    let index = keyIndex.get(key);
+    if (index === undefined) {
+      index = palette.length;
+      keyIndex.set(key, index);
+      palette.push(Object.freeze({ name: base.name, properties: Object.freeze(props) }));
+    }
+    return index;
+  };
+  return { palette, resolve };
+}
+
+function buildJavaWorldPayload(
+  structure: Structure,
+  region: Box,
+  options: Pick<JavaWorldOptions, 'name' | 'spawn' | 'seed'>,
+): JavaWorldPayload {
+  const meta = validateJavaMeta(region, options);
+  const { palette, resolve } = createJavaPaletteResolver(structure);
+  const blocks: Array<[number, number, number, number]> = [];
+  structure.forEach((x, y, z, id) => {
+    blocks.push([x, y, z, resolve(id, x, y, z)]);
+  }, region);
+  return {
+    version: 1,
+    ...meta,
     palette,
     blocks,
   };
@@ -210,7 +238,7 @@ function chunkTag(
   });
 }
 
-function levelDataTag(payload: JavaWorldPayload, lastPlayed: bigint): NbtTag {
+function levelDataTag(payload: JavaWorldMeta, lastPlayed: bigint): NbtTag {
   return compound({
     Data: compound({
       DataVersion: int(payload.dataVersion),
@@ -258,7 +286,7 @@ function noiseGenerator(settings: string, biomeSource: NbtTag): NbtTag {
   });
 }
 
-function worldGenSettingsData(payload: JavaWorldPayload): NbtTag {
+function worldGenSettingsData(payload: JavaWorldMeta): NbtTag {
   const overworld = dimension(
     compound({
       type: string('minecraft:flat'),
@@ -328,27 +356,33 @@ function writeRegionFile(chunks: readonly { cx: number; cz: number; tag: NbtTag 
   return Buffer.concat([header, ...sectorBuffers]);
 }
 
-async function writeWorld(root: string, payload: JavaWorldPayload): Promise<{ chunks: number; regions: number }> {
+async function writeWorldFromStructure(
+  root: string,
+  structure: Structure,
+  region: Box,
+  meta: JavaWorldMeta,
+): Promise<{ chunks: number; regions: number; blocks: number }> {
   await mkdir(root, { recursive: true });
   await writeFile(join(root, 'session.lock'), Buffer.from([0xe2, 0x98, 0x83]));
-  const levelBytes = gzipSync(encodeNbt(levelDataTag(payload, BigInt(Date.now()))));
+  const levelBytes = gzipSync(encodeNbt(levelDataTag(meta, BigInt(Date.now()))));
   await writeFile(join(root, 'level.dat'), levelBytes);
   await writeFile(join(root, 'level.dat_old'), levelBytes);
   const dataDir = join(root, 'data', 'minecraft');
   await mkdir(dataDir, { recursive: true });
-  await writeFile(join(dataDir, 'world_gen_settings.dat'), gzipSync(encodeNbt(worldGenSettingsData(payload))));
+  await writeFile(join(dataDir, 'world_gen_settings.dat'), gzipSync(encodeNbt(worldGenSettingsData(meta))));
   const regionDir = join(root, 'dimensions', 'minecraft', 'overworld', 'region');
   await mkdir(regionDir, { recursive: true });
 
   type Chunk = { cx: number; cz: number; sections: Map<number, Int32Array> };
+  const { palette, resolve: resolvePalette } = createJavaPaletteResolver(structure);
   const chunks = new Map<string, Chunk>();
-  for (const [x, y, z, paletteId] of payload.blocks) {
+  let blockCount = 0;
+  structure.forEach((x, y, z, id) => {
     if (!Number.isInteger(x) || !Number.isInteger(z) || !Number.isInteger(y))
       throw new Error('Java block coordinates must be integers');
     if (y < JAVA_TARGET.minY || y >= JAVA_TARGET.maxY)
       throw new Error(`Block Y ${y} is outside ${JAVA_TARGET.minY}..${JAVA_TARGET.maxY - 1}`);
-    if (!Number.isInteger(paletteId) || paletteId < 0 || paletteId >= payload.palette.length)
-      throw new Error(`Palette index ${paletteId} is out of range`);
+    const paletteId = resolvePalette(id, x, y, z);
     const cx = floorDiv(x, 16);
     const cz = floorDiv(z, 16);
     const key = `${cx},${cz}`;
@@ -365,29 +399,37 @@ async function writeWorld(root: string, payload: JavaWorldPayload): Promise<{ ch
     }
     const index = positiveMod(y, 16) * 256 + positiveMod(z, 16) * 16 + positiveMod(x, 16);
     section[index] = paletteId;
-  }
+    blockCount++;
+  }, region);
 
   const regions = new Map<string, { rx: number; rz: number; chunks: Chunk[] }>();
   for (const chunk of [...chunks.values()].sort((a, b) => a.cx - b.cx || a.cz - b.cz)) {
     const rx = floorDiv(chunk.cx, 32);
     const rz = floorDiv(chunk.cz, 32);
     const key = `${rx},${rz}`;
-    let region = regions.get(key);
-    if (!region) {
-      region = { rx, rz, chunks: [] };
-      regions.set(key, region);
+    let regionEntry = regions.get(key);
+    if (!regionEntry) {
+      regionEntry = { rx, rz, chunks: [] };
+      regions.set(key, regionEntry);
     }
-    region.chunks.push(chunk);
+    regionEntry.chunks.push(chunk);
   }
-  for (const region of [...regions.values()].sort((a, b) => a.rx - b.rx || a.rz - b.rz)) {
-    const tags = region.chunks.map((chunk) => ({
+  const regionCount = regions.size;
+  const chunkCount = chunks.size;
+  chunks.clear();
+  for (const regionEntry of [...regions.values()].sort((a, b) => a.rx - b.rx || a.rz - b.rz)) {
+    const tags = regionEntry.chunks.map((chunk) => ({
       cx: chunk.cx,
       cz: chunk.cz,
-      tag: chunkTag(chunk.cx, chunk.cz, chunk.sections, payload.palette, payload.dataVersion),
+      tag: chunkTag(chunk.cx, chunk.cz, chunk.sections, palette, meta.dataVersion),
     }));
-    await writeFile(join(regionDir, `r.${region.rx}.${region.rz}.mca`), writeRegionFile(tags, region.rx, region.rz));
+    await writeFile(
+      join(regionDir, `r.${regionEntry.rx}.${regionEntry.rz}.mca`),
+      writeRegionFile(tags, regionEntry.rx, regionEntry.rz),
+    );
+    regionEntry.chunks.length = 0;
   }
-  return { chunks: chunks.size, regions: regions.size };
+  return { chunks: chunkCount, regions: regionCount, blocks: blockCount };
 }
 
 async function loadWorldDirectoryConfig(configPath: string): Promise<{ exists: boolean; java?: string | null }> {
@@ -452,12 +494,12 @@ export async function exportJavaWorld(
         validateWorldFolderName(options.folderName ?? options.name.trim()),
       );
   if (existsSync(output)) throw new Error(`Refusing to overwrite Java world: ${output}`);
-  const payload = buildJavaWorldPayload(structure, region, options);
+  const meta = validateJavaMeta(region, options);
   const parent = dirname(output);
   await mkdir(parent, { recursive: true });
   const temporary = await mkdtemp(join(parent, `.${basename(output)}.blockwright-tmp-`));
   try {
-    const { chunks, regions } = await writeWorld(temporary, payload);
+    const { chunks, regions, blocks } = await writeWorldFromStructure(temporary, structure, region, meta);
     if (existsSync(output)) throw new Error(`Refusing to overwrite Java world: ${output}`);
     await rename(temporary, output);
     return {
@@ -465,8 +507,8 @@ export async function exportJavaWorld(
       world: output,
       chunks,
       regions,
-      blocks: payload.blocks.length,
-      dataVersion: payload.dataVersion,
+      blocks,
+      dataVersion: meta.dataVersion,
     };
   } catch (error) {
     await rm(temporary, { recursive: true, force: true }).catch(() => undefined);

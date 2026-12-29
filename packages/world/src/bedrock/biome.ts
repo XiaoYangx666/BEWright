@@ -10,6 +10,8 @@ export type ParsedBiome =
   | { kind: 'data2d'; tag: number; heightMap: Int16Array; biomes: Buffer };
 
 const MAX_BIOME_PALETTE = 256;
+const VALID_BIOME_BITS_MASK = (1 << 1) | (1 << 2) | (1 << 3) | (1 << 4) | (1 << 5) | (1 << 6) | (1 << 8) | (1 << 16);
+const BIOME_SENTINEL = Buffer.from([0xff]);
 
 export function parseHeightMap(bytes: Buffer, offset = 0): Int16Array {
   if (offset + 512 > bytes.length)
@@ -53,7 +55,7 @@ function parseData3d(value: Buffer): ParsedBiome {
     if (bits === 0) {
       indices = new Uint16Array(4096);
     } else {
-      if (![1, 2, 3, 4, 5, 6, 8, 16].includes(bits))
+      if (bits > 16 || ((1 << bits) & VALID_BIOME_BITS_MASK) === 0)
         throw new LevelDbError(`corrupt world: unsupported biome bits-per-value ${bits}`, 'corrupt');
       const valuesPerWord = Math.trunc(32 / bits);
       const wordCount = Math.ceil(4096 / valuesPerWord);
@@ -110,7 +112,7 @@ function encodeHeightMap(heightMap: Int16Array): Buffer {
 }
 
 function encodeBiomeStorage(storage: BiomeStorage): Buffer {
-  if ('sentinel' in storage) return Buffer.from([0xff]);
+  if ('sentinel' in storage) return BIOME_SENTINEL;
   const { palette, indices } = storage;
   if (palette.length === 0)
     throw new LevelDbError('biome storage palette cannot be empty', 'corrupt');
